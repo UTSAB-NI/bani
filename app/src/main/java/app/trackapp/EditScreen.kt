@@ -39,6 +39,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -87,6 +88,31 @@ fun EditScreen(trackerId: Long, onBack: () -> Unit, onBackup: () -> Unit) {
             )
             OutlinedButton({ pickingDate = true }) { Text("Started ${dayText(t.startDay)}") }
 
+            val gym = t.kind == Kind.EXERCISE
+            if (t.kind == Kind.WEIGHT) {
+                Text("This journey can move to the new gym", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    "A character that gets fitter replaces the plant. Photos, numbers and notes stay. The daily photo reminder is " +
+                        "turned off, because the gym asks for photos once a week. You cannot move it back.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedButton({ save { Reminders.cancel(context, t.id); Reminders.dismissPhoto(context, t.id); dao.moveToGym(t.id) } }) { Text("Move to the gym") }
+            }
+            if (gym) {
+                var target by rememberSaveable { mutableStateOf(t.target?.let(::numberText).orEmpty()) }
+                Text("Your goal", style = MaterialTheme.typography.titleLarge)
+                GoalPicker(
+                    t.goal, target,
+                    onGoal = { save { dao.setGoal(t.id, it, parseWeight(target)) } },
+                    onTarget = { new -> target = new; if (new.isBlank() || parseWeight(new) != null) save { dao.setGoal(t.id, t.goal, parseWeight(new)) } },
+                )
+                j.workout?.let { w ->
+                    OutlinedButton({ editingItem = w.id }) {
+                        Text("${w.weekly} ${if (w.weekly == 1) "workout" else "workouts"} a week" + (w.timeList().firstOrNull()?.let { ", reminder at ${timeText(it)}" } ?: ", no reminder"))
+                    }
+                }
+            }
+
             Section(
                 "Photo angles", "Add an angle", angles.map { Named(it.id, it.name, it.active) },
                 add = { save { dao.addAngle(Angle(trackerId = t.id, name = it)) } },
@@ -94,9 +120,9 @@ fun EditScreen(trackerId: Long, onBack: () -> Unit, onBackup: () -> Unit) {
                 remove = { save { dao.removeAngle(it) } },
                 restore = { save { dao.setAngleActive(it, true) } },
             )
-            val care = items.filter { it.kind == ItemKind.CHECK }
+            val care = items.filter { it.kind == ItemKind.CHECK && it.care != Care.WORKOUT }
             Section(
-                "Care tasks", "Add a medicine or habit", care.map { Named(it.id, it.name, it.active) },
+                "Care tasks", if (gym) "Add a habit, such as Drink water" else "Add a medicine or habit", care.map { Named(it.id, it.name, it.active) },
                 add = { save { editingItem = dao.addItem(Item(trackerId = t.id, name = it, kind = ItemKind.CHECK)) } },
                 rename = { _, _ -> }, remove = {},
                 restore = { save { dao.setItemActive(it, true); dao.item(it)?.let { item -> Reminders.scheduleItem(app, item, before = null) } } },
@@ -120,8 +146,8 @@ fun EditScreen(trackerId: Long, onBack: () -> Unit, onBackup: () -> Unit) {
                 restore = { save { dao.setItemActive(it, true) } },
             )
 
-            Text("Photo reminder", style = MaterialTheme.typography.titleLarge)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!gym) Text("Photo reminder", style = MaterialTheme.typography.titleLarge)
+            if (!gym) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton({ pickingTime = true }) { Text(t.remindAt?.let { "Daily at ${timeText(it)}" } ?: "Set a daily reminder") }
                 if (t.remindAt != null) TextButton({
                     save { dao.setReminder(t.id, null); Reminders.cancel(context, t.id); Reminders.dismissPhoto(context, t.id) }
@@ -133,6 +159,7 @@ fun EditScreen(trackerId: Long, onBack: () -> Unit, onBackup: () -> Unit) {
             }
 
             Text("Safety", style = MaterialTheme.typography.titleLarge)
+            LockSwitch()
             OutlinedButton(onBackup) { Text("Backup and restore") }
             TextButton({ deleting = true }) { Text("Delete journey", color = MaterialTheme.colorScheme.error) }
         }
@@ -141,7 +168,7 @@ fun EditScreen(trackerId: Long, onBack: () -> Unit, onBackup: () -> Unit) {
             CareSheet(
                 item,
                 onSave = { new ->
-                    save { dao.update(new); Reminders.scheduleItem(app, new, before = item) }
+                    save { dao.saveItem(new, LocalDate.now().toEpochDay()); Reminders.scheduleItem(app, new, before = item) }
                     if (new.times.isNotEmpty() && Build.VERSION.SDK_INT >= 33) askNotify.launch(POST_NOTIFICATIONS)
                 },
                 onRemove = { Reminders.cancelItem(context, item.id); save { dao.removeItem(item.id) } },

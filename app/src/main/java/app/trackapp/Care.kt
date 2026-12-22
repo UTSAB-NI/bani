@@ -4,7 +4,11 @@ import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
 
-enum class Care(val label: String) { PILL("Tablet"), DROPS("Drops or spray"), WASH("Wash"), OTHER("Other") }
+/** Only the [pickable] ones are offered for care tasks; the rest mark what the gym needs. */
+enum class Care(val label: String, val pickable: Boolean = true) {
+    PILL("Tablet"), DROPS("Drops or spray"), WASH("Wash"), OTHER("Other"),
+    WORKOUT("Workout", false), WEIGHT("Weight", false), PHOTO("Photo", false),
+}
 
 const val EVERY_DAY = 127
 const val MAX_TIMES = 6

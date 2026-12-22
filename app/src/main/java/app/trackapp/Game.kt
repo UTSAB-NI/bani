@@ -1,6 +1,7 @@
 package app.trackapp
 
-enum class Kind { HAIR, WEIGHT, CUSTOM }
+/** WEIGHT is no longer offered; older journeys keep it until moved to EXERCISE. */
+enum class Kind { HAIR, WEIGHT, CUSTOM, EXERCISE }
 
 const val LETTER_DAY = 180
 const val WEEK_GOAL = 5

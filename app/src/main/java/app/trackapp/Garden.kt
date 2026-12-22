@@ -97,7 +97,7 @@ fun GardenScreen(onCamera: (Long, Long) -> Unit, onOpen: (String) -> Unit) {
     var planting by rememberSaveable { mutableStateOf(false) }
     val hour = rememberMinute() / 60
     val sky = remember(hour) { skyAt(hour) }
-    DarkStatusIcons(!sky.night)
+    DarkStatusIcons(!sky.night && trackers.getOrNull(pager.currentPage)?.kind != Kind.EXERCISE)
 
     // The neighbour is built ahead of time, so a swipe never waits for it.
     HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, key = { trackers.getOrNull(it)?.id ?: -1L }) { page ->
@@ -132,6 +132,7 @@ private fun JourneyPage(
     val today = rememberToday()
     val loaded by context.app.journey(trackerId).collectAsStateWithLifecycle()
     val journey = loaded ?: return
+    if (journey.tracker.kind == Kind.EXERCISE) return GymPage(journey, visible, onCamera, onOpen)
     val tracker = journey.tracker
     val photos = journey.photos
     val days = journey.leafDays
@@ -231,7 +232,7 @@ private fun JourneyPage(
                             Icon(painterResource(R.drawable.ic_edit), "Edit journey", Modifier.size(20.dp), tint = sky.text)
                         }
                     }
-                    if (journey.items.any { it.active && it.kind == ItemKind.CHECK }) StreakPill(streak) { streakOpen = true }
+                    if (journey.items.any { it.active && it.kind == ItemKind.CHECK }) StreakPill(streak.current, "Care streak, ${streak.current} days") { streakOpen = true }
                 }
                 Text(journeyLabel(tracker.startDay, today), color = sky.text, style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(12.dp))
@@ -295,7 +296,7 @@ private fun JourneyPage(
 
 /** The pot's speech. A new line pops out of the tail while the old one fades. */
 @Composable
-private fun Bubble(text: String, action: String? = null, onAction: () -> Unit = {}) {
+fun Bubble(text: String, action: String? = null, onAction: () -> Unit = {}) {
     AnimatedContent(
         text to action,
         transitionSpec = {
@@ -382,8 +383,7 @@ private class Template(
 private val templates = listOf(
     Template(Kind.HAIR, "Hair", "Hair", listOf("Hairline", "Crown", "Top", "Left temple", "Right temple"),
         hairCare),
-    Template(Kind.WEIGHT, "Weight loss", "Weight loss", listOf("Front", "Side"),
-        listOf("Weight (kg)", "Waist (cm)").map { Item(trackerId = 0, name = it, kind = ItemKind.NUMBER) }),
+    Template(Kind.EXERCISE, "Exercise", "Exercise", listOf("Front", "Side"), gymItems),
     Template(Kind.CUSTOM, "Something else", "", emptyList(), emptyList()),
 )
 
@@ -399,6 +399,9 @@ private fun PlantSheet(taken: List<String>, onClose: () -> Unit) {
     var startDay by rememberSaveable { mutableLongStateOf(today) }
     var pickingDate by rememberSaveable { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
+    var goal by rememberSaveable { mutableStateOf(Goal.FIT) }
+    var target by rememberSaveable { mutableStateOf("") }
+    val gym = kind == Kind.EXERCISE
     // An angle still in the text box counts, so nobody loses one by skipping "Add".
     val items = templates.first { it.kind == kind }.items
     // Ignored once saving, or the new journey would flag its own name while the sheet slides away.
@@ -410,7 +413,7 @@ private fun PlantSheet(taken: List<String>, onClose: () -> Unit) {
             Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp),
             Arrangement.spacedBy(14.dp),
         ) {
-            Text("What are you growing?", style = MaterialTheme.typography.headlineSmall)
+            Text(if (gym) "What are you training for?" else "What are you growing?", style = MaterialTheme.typography.headlineSmall)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 templates.forEach {
                     FilterChip(kind == it.kind, { kind = it.kind; name = it.name; angles = it.angles; typed = "" }, { Text(it.label) })
@@ -421,6 +424,7 @@ private fun PlantSheet(taken: List<String>, onClose: () -> Unit) {
                 supportingText = if (duplicate) { { Text("You already have a journey with this name") } } else null,
                 keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
             )
+            if (gym) GoalPicker(goal, target, { goal = it }, { target = it })
             Text("Photos to take each time", style = MaterialTheme.typography.titleMedium)
             if (angles.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 angles.forEach { angle ->
@@ -438,18 +442,21 @@ private fun PlantSheet(taken: List<String>, onClose: () -> Unit) {
             )
             OutlinedButton({ pickingDate = true }) { Text("Started ${dayText(startDay)}") }
             Text(
-                (if (items.isEmpty()) "" else "Your care list starts with ${items.joinToString(", ") { it.name }}. ") +
+                (if (gym) "Aim for ${workoutItem.weekly} workouts a week, with a weigh-in and photos once a week. " else if (items.isEmpty()) "" else "Your care list starts with ${items.joinToString(", ") { it.name }}. ") +
                     "You can change everything later with the pencil.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             GameButton(
-                "Plant it",
+                if (gym) "Start training" else "Plant it",
                 {
                     // Checked here too: a fast second tap can land before the button is redrawn as disabled.
                     if (!saving) {
                         saving = true
                         scope.launch {
-                            dao.createTracker(name.trim(), startDay, kind, allAngles, items)
+                            dao.createTracker(
+                                Tracker(name = name.trim(), startDay = startDay, kind = kind, goal = goal, target = parseWeight(target).takeIf { goal == Goal.LOSE }),
+                                allAngles, items,
+                            )
                             close()
                         }
                     }

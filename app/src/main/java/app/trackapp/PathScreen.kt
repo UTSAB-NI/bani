@@ -44,6 +44,8 @@ fun PathScreen(trackerId: Long, onBack: () -> Unit) {
     val app = LocalContext.current.app
     val journey by app.journey(trackerId).collectAsStateWithLifecycle()
     val today = rememberToday()
+    val gym = journey?.takeIf { it.tracker.kind == Kind.EXERCISE }
+    if (gym != null) return GymPathScreen(gym, today, onBack)
 
     Scaffold(topBar = {
         TopAppBar(title = { Text("Your path") }, navigationIcon = { BackButton(onBack) })
@@ -130,7 +132,7 @@ private fun BadgeView(badge: Badge, modifier: Modifier) {
 }
 
 @Composable
-private fun Letter(tracker: Tracker, elapsed: Long) {
+fun Letter(tracker: Tracker, elapsed: Long) {
     val dao = LocalContext.current.app.dao
     val scope = rememberCoroutineScope()
     var draft by rememberSaveable { mutableStateOf("") }

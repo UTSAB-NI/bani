@@ -148,15 +148,15 @@ private fun DrawScope.drawFlame(center: Offset, r: Float, color: Color, core: Co
 
 /** The streak in the corner of the garden; opens the details. */
 @Composable
-fun StreakPill(streak: CareStreak, onClick: () -> Unit) = Row(
+fun StreakPill(streak: Int, label: String, onClick: () -> Unit) = Row(
     Modifier.clip(CircleShape).background(Color.White).clickable(role = Role.Button, onClick = onClick)
-        .semantics(mergeDescendants = true) { contentDescription = "Care streak, ${streak.current} days" }
+        .semantics(mergeDescendants = true) { contentDescription = label }
         .padding(start = 10.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
     Arrangement.spacedBy(6.dp), Alignment.CenterVertically,
 ) {
-    val lit = streak.current > 0
+    val lit = streak > 0
     Canvas(Modifier.size(24.dp)) { drawFlame(center, size.width * 0.46f, if (lit) Color(0xFFFF7A3D) else Color(0xFFC5D5DF), if (lit) Marigold else Color.White) }
-    Text("${streak.current}", color = Ink, style = MaterialTheme.typography.titleLarge)
+    Text("$streak", color = Ink, style = MaterialTheme.typography.titleLarge)
 }
 
 @Composable

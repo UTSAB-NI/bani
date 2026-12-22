@@ -117,7 +117,7 @@ fun DayDialog(day: Long, onPick: (Long) -> Unit, onClose: () -> Unit) {
 }
 
 @Composable
-fun AlbumScreen(trackerId: Long, onBack: () -> Unit, onPhoto: (Long) -> Unit) {
+fun AlbumScreen(trackerId: Long, onBack: () -> Unit, onPhoto: (Long) -> Unit, onCompare: () -> Unit) {
     val context = LocalContext.current
     val app = context.app
     val live by app.journey(trackerId).collectAsStateWithLifecycle()
@@ -134,7 +134,7 @@ fun AlbumScreen(trackerId: Long, onBack: () -> Unit, onPhoto: (Long) -> Unit) {
         val angleId = importAngle
         if (uris.isNotEmpty() && angleId != null) scope.launch {
             val failed = app.photos.import(uris, angleId)
-            val message = "Imported ${uris.size - failed}" + (if (failed > 0) ", $failed failed" else "") + ". Only photos taken today grow a leaf."
+            val message = "Imported ${uris.size - failed}" + (if (failed > 0) ", $failed failed" else "") + (if (tracker.kind == Kind.EXERCISE) ". Only photos taken today count for this week." else ". Only photos taken today grow a leaf.")
             Toast.makeText(context, message, Toast.LENGTH_LONG).show()
         }
     }
@@ -149,9 +149,12 @@ fun AlbumScreen(trackerId: Long, onBack: () -> Unit, onPhoto: (Long) -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("${tracker.name} album") },
+                title = { Text("Album") },
                 navigationIcon = { BackButton(onBack) },
-                actions = { TextButton(onClick = { filter?.let(::import) ?: run { choosingAngle = true } }) { Text("Import") } },
+                actions = {
+                    if (photos.size > 1) TextButton(onCompare) { Text("Compare") }
+                    TextButton(onClick = { filter?.let(::import) ?: run { choosingAngle = true } }) { Text("Import") }
+                },
             )
         },
     ) { inner ->
@@ -170,7 +173,7 @@ fun AlbumScreen(trackerId: Long, onBack: () -> Unit, onPhoto: (Long) -> Unit) {
                 }
             }
             if (byDay.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
-                Text("No photos yet. Use the same spot and light each time, with dry hair and the same parting.")
+                Text(if (tracker.kind == Kind.EXERCISE) "No photos yet. Use the same spot, light and pose each time." else "No photos yet. Use the same spot and light each time, with dry hair and the same parting.")
             }
             byDay.forEach { (day, dayPhotos) ->
                 item(key = "day$day", span = { GridItemSpan(maxLineSpan) }) {
@@ -265,7 +268,7 @@ fun PhotoScreen(trackerId: Long, photoId: Long, onBack: () -> Unit) {
                     // A camera photo keeps its real day; only imports can carry a wrong date.
                     if (!p.live) TextButton({ pickingDate = true }) { Text("Date") }
                     TextButton({ movingAngle = true }) { Text("Angle") }
-                    TextButton({ sharePhoto(context, app.photos.file(p)) }) { Text("Share") }
+                    TextButton({ shareFile(context, app.photos.file(p)) }) { Text("Share") }
                     TextButton({ deleting = true }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
                 }
             }
@@ -301,9 +304,9 @@ fun PhotoScreen(trackerId: Long, photoId: Long, onBack: () -> Unit) {
     }
 }
 
-private fun sharePhoto(context: Context, file: File) {
+fun shareFile(context: Context, file: File, type: String = "image/*") {
     val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
-    val send = Intent(Intent.ACTION_SEND).setType("image/*").putExtra(Intent.EXTRA_STREAM, uri)
+    val send = Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_STREAM, uri)
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    context.startActivity(Intent.createChooser(send, "Share photo"))
+    context.startActivity(Intent.createChooser(send, null))
 }

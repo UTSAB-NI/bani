@@ -2,13 +2,13 @@
 
 # Bani
 
-Bani (बानी, Nepali for "habit") is an Android app that helps you keep up a prescribed routine and see slow progress over months. You tick off medicines, take the same photos each day, and a plant grows as you go.
+Bani (बानी, Nepali for "habit") is an Android app that helps you keep up a prescribed routine and see slow progress over months. You tick off medicines, take the same photos each day, and a plant grows as you go. An exercise journey has its own gym, where a character gets fitter with every workout.
 
-It was made for hair treatment, and also works for weight loss or anything else you want to follow over time.
+It was made for hair treatment, and also works for exercise or anything else you want to follow over time.
 
-| Garden | Today | History | Garden friends |
-|---|---|---|---|
-| ![Garden with a young tree and floating care tasks](docs/garden.png) | ![Today's checklist](docs/today.png) | ![Calendar of past days](docs/history.png) | ![Care streak and garden friends](docs/friends.png) |
+| Garden | Gym | Today | History | Garden friends |
+|---|---|---|---|---|
+| ![Garden with a young tree and floating care tasks](docs/garden.png) | ![Gym with a character, a training dog and a Finish workout button](docs/gym.png) | ![Today's checklist](docs/today.png) | ![Calendar of past days](docs/history.png) | ![Care streak and garden friends](docs/friends.png) |
 
 The screenshots use made-up data.
 
@@ -31,6 +31,14 @@ To update, install the newer APK over the old one. Your data stays. Do not unins
 - Front and back camera, flash, zoom, a timer, and an overlay of an earlier photo to help you line up the next one.
 - Import older photos. They keep their original date when the file has one.
 
+- Compare two dates side by side, or play an angle as a time-lapse and save it as a video.
+
+**Exercise**
+- Aim to stay fit, lose weight or build muscle. One tap logs a workout; sets, reps and weights are optional.
+- The character changes a little with every workout and reaches six stages, which are never lost. With a weight goal, its size follows your average weight.
+- Full weeks in a row unlock shoes, a dumbbell rack, a dog and more. Rest days never break the run, and weight never earns or costs a reward.
+- An older weight journey can move to the gym from **Edit journey**, with its data.
+
 **Motivation**
 - Each day with a photo or a logged number grows a leaf, from seed to grand tree.
 - The care streak forgives one missed day a week. Milestones bring garden friends, which stay even if the streak ends.
@@ -38,13 +46,17 @@ To update, install the newer APK over the old one. Your data stays. Do not unins
 
 **Records**
 - A calendar shows what was done on any day, and when.
+- Charts for every number and exercise.
+- A home screen widget shows what is left today. It never names a medicine.
 - Each day locks at midnight, so the history stays honest. Notes can still be edited.
 
 ## Privacy
 
-Everything stays on the phone. Bani has no account and no internet permission, and its data is excluded from Android's cloud backup.
+Everything stays on the phone, unless you share a photo or save a video to the gallery. Bani has no account and no internet permission, and its data is excluded from Android's cloud backup.
 
 That also means nothing is saved elsewhere for you. Use **Edit journey > Backup and restore** to save a ZIP file of all data and photos. The ZIP is not encrypted, so keep it somewhere private.
+
+An optional lock asks for your fingerprint, face or PIN. It hides the screens; it does not encrypt the files.
 
 ## Build
 
@@ -72,11 +84,13 @@ Kotlin, Jetpack Compose, Room, CameraX and Coil, in one module. Everything is in
 | `Data.kt` | Database, migrations, photo storage |
 | `Care.kt` | Schedules, streaks and daily reports, as plain functions |
 | `Game.kt` | Growth stages, chapters and badges |
+| `Gym.kt` | Exercise stages, unlocks and body size, as plain functions |
 | `Reminders.kt` | Alarms and notifications |
 | `Garden.kt`, `Plant.kt`, `CareUi.kt`, `Friends.kt` | Main screen and its drawings |
-| `CameraScreen.kt`, `Album.kt` | Taking and viewing photos |
-| `LogScreen.kt`, `HistoryScreen.kt`, `PathScreen.kt`, `EditScreen.kt` | The other screens |
-| `Backup.kt` | Export and restore |
+| `GymUi.kt`, `Person.kt` | The gym and its drawings |
+| `CameraScreen.kt`, `Album.kt`, `Compare.kt`, `TimeLapse.kt` | Taking, viewing and comparing photos |
+| `LogScreen.kt`, `HistoryScreen.kt`, `PathScreen.kt`, `EditScreen.kt`, `Charts.kt` | The other screens |
+| `Backup.kt`, `Lock.kt`, `Widget.kt` | Export and restore, app lock, home screen widget |
 
 When you change a database entity, raise `DB_VERSION`, add an `AutoMigration`, and commit the new file in `app/schemas`.
 

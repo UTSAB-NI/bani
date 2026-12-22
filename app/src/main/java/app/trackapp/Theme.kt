@@ -100,7 +100,7 @@ fun TrackTheme(content: @Composable () -> Unit) = MaterialTheme(
 
 /** The one main action on a screen: a chunky key that sinks when pressed. */
 @Composable
-fun GameButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+fun GameButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, done: Boolean = false) {
     val touches = remember { MutableInteractionSource() }
     val pressed by touches.collectIsPressedAsState()
     // Down at once, back up with a little bounce.
@@ -109,11 +109,11 @@ fun GameButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier,
     Box(
         modifier.alpha(if (enabled) 1f else 0.45f)
             .clickable(touches, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
-            .background(MarigoldEdge, shape).padding(bottom = 6.dp),
+            .background(if (done) Color(0xFF2E7D4A) else MarigoldEdge, shape).padding(bottom = 6.dp),
         propagateMinConstraints = true,
     ) {
         Box(
-            Modifier.graphicsLayer { translationY = 5.dp.toPx() * sink.value }.clip(shape).background(Marigold)
+            Modifier.graphicsLayer { translationY = 5.dp.toPx() * sink.value }.clip(shape).background(if (done) LeafLight else Marigold)
                 .defaultMinSize(minHeight = 56.dp).padding(horizontal = 28.dp, vertical = 12.dp),
             Alignment.Center,
         ) { Text(text, color = Ink, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center) }

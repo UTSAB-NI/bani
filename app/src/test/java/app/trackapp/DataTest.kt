@@ -2,6 +2,7 @@ package app.trackapp
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.time.LocalDate
@@ -218,5 +219,68 @@ class DataTest {
         fun report(day: Long) = dayReport(wash, entries, monday + day, monday + 6) { "$it" }
         assertEquals("Done at 485. 1 of 2 this week", report(0))
         assertEquals("1 of 2 this week", report(3))
+    }
+
+    private fun gym(vararg weeks: Int, goal: Int = 3) =
+        weeks.flatMapIndexed { w, n -> (0 until n).map { Entry(1, monday + w * 7 + it, 1.0, goal = goal) } }
+
+    @Test fun fullWeeksInARowIgnoreRestDaysAndKeepTheBest() {
+        val log = gym(3, 4, 1, 3)
+        assertEquals(1, gymWeeks(log, monday + 27).current)
+        assertEquals(2, gymWeeks(log, monday + 27).best)
+        assertEquals(setOf(Unlock.SHOES), gymWeeks(log, monday + 27).unlocks) // the short week took nothing away
+        assertEquals(1, gymWeeks(log, monday + 28).current) // a new empty week does not break the run
+        assertEquals(1, gymWeeks(log, monday + 34).current)
+        assertEquals(0, gymWeeks(log, monday + 35).current) // but a skipped one does
+        assertEquals(0, gymWeeks(emptyList(), monday).best)
+        assertEquals(2, gymWeeks(gym(3, 3) + Entry(1, monday + 14, 1.0, goal = 5), monday + 14).current) // a higher goal never rewrites past weeks
+        assertEquals(1, gymWeeks(gym(3) + Entry(1, monday + 4, 1.0, goal = 5), monday + 4).current) // nor a week already full
+    }
+
+    @Test fun bodyChangesWithEveryWorkoutAndNeverGoesBack() {
+        val steps = (0..210).map { body(Goal.FIT, it, emptyList(), null, monday) }
+        assertEquals(1.3f, steps[0].size, 0.001f)
+        assertEquals(0f, steps[200].size, 0.001f)
+        assertTrue((1..200).all { steps[it].fit > steps[it - 1].fit && steps[it].size < steps[it - 1].size })
+        assertEquals(1f, steps[210].fit, 0f)
+        assertTrue(body(Goal.BUILD, 0, emptyList(), null, monday).size < 0f)
+        assertEquals(listOf("Starter", "Mover", "Mover", "Legend"), listOf(4, 5, 19, 900).map { level(it).label })
+    }
+
+    @Test fun losingWeightFollowsTheAverage() {
+        fun size(vararg weekly: Double, target: Double? = 70.0): Float {
+            val log = weekly.mapIndexed { i, w -> Entry(2, monday + i * 7, w) }.reversed()
+            return body(Goal.LOSE, 0, log, target, monday + 100).size
+        }
+        assertEquals(1.3f, size(90.0), 0.001f)
+        assertEquals(0.65f, size(90.0, 80.0, 80.0, 80.0), 0.001f)
+        assertEquals(0f, size(90.0, 69.0, 69.0, 69.0), 0.001f)
+        assertEquals(1.3f, size(90.0, 95.0, 95.0, 95.0), 0.001f) // never beyond the start
+        assertTrue(size(90.0, 70.0, 70.0, 70.0, 72.0) < 0.1f) // one high reading barely shows
+        assertEquals(0f, size(60.0), 0f) // already below the goal
+        assertEquals(1.3f, size(90.0, 80.0, target = null), 0.001f) // no goal weight: workouts decide
+    }
+
+    @Test fun weightTrendUsesFourWeeks() {
+        fun trend(vararg weekly: Double) = weightTrend(weekly.mapIndexed { i, w -> Entry(2, monday + i * 7, w) }.reversed(), monday + (weekly.size - 1) * 7, "kg")
+        assertNull(trend(80.0, 79.0))
+        assertEquals("steady", trend(80.0, 80.2, 79.8, 80.1, 80.0))
+        assertEquals("down 3 kg in 4 weeks", trend(80.0, 80.0, 77.0, 77.0, 77.0))
+    }
+
+    @Test fun gridLinesAreRoundAndCoverTheData() {
+        for ((low, high) in listOf(71.4 to 71.4, 70.0 to 90.0, 68.3 to 74.9, 0.0 to 1.0, 40.0 to 142.5, 5.0 to 5000.0)) {
+            val lines = gridLines(low, high)
+            assertTrue("$low $high $lines", lines.first() <= low && lines.last() >= high && lines.size in 2..5)
+        }
+    }
+
+    @Test fun widgetNamesNoMedicine() {
+        fun journey(kind: Kind, items: List<Item>, entries: List<Entry>) =
+            Journey(Tracker(1, "Mine", monday, kind), listOf(Angle(1, 1, "Top")), emptyList(), items, entries, emptyList(), emptySet(), emptyList())
+        val pill = care().copy(id = 1, name = "Finasteride")
+        assertEquals("1 task, 1 photo left", widgetLine(journey(Kind.HAIR, listOf(pill), emptyList()), monday).status)
+        assertEquals("1 photo left", widgetLine(journey(Kind.HAIR, listOf(pill), listOf(Entry(1, monday, 1.0))), monday).status)
+        assertEquals("Workout done, 1 of 3 this week", widgetLine(journey(Kind.EXERCISE, listOf(workoutItem.copy(id = 1)), gym(1)), monday).status)
     }
 }

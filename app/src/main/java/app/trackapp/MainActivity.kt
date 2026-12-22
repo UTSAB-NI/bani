@@ -16,7 +16,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { TrackTheme { Surface { Nav() } } }
+        setContent { TrackTheme { Surface { Locked { Nav() } } } }
     }
 }
 
@@ -42,8 +42,10 @@ private fun Nav() {
         }
         composable("album/{id}", listOf(id("id"))) { entry ->
             val trackerId = entry.arguments!!.getLong("id")
-            AlbumScreen(trackerId, onBack = ::back, onPhoto = { open("photo/$trackerId/$it") })
+            AlbumScreen(trackerId, onBack = ::back, onPhoto = { open("photo/$trackerId/$it") }, onCompare = { open("compare/$trackerId") })
         }
+        composable("compare/{id}", listOf(id("id"))) { entry -> CompareScreen(entry.arguments!!.getLong("id"), ::back) }
+        composable("charts/{id}", listOf(id("id"))) { entry -> ChartsScreen(entry.arguments!!.getLong("id"), ::back) }
         composable("path/{id}", listOf(id("id"))) { entry ->
             PathScreen(entry.arguments!!.getLong("id"), onBack = ::back)
         }
@@ -53,7 +55,7 @@ private fun Nav() {
         }
         composable("history/{id}", listOf(id("id"))) { entry ->
             val trackerId = entry.arguments!!.getLong("id")
-            HistoryScreen(trackerId, ::back, onPhoto = { open("photo/$trackerId/$it") })
+            HistoryScreen(trackerId, ::back, onPhoto = { open("photo/$trackerId/$it") }, onCharts = { open("charts/$trackerId") })
         }
         composable("edit/{id}", listOf(id("id"))) { entry ->
             EditScreen(entry.arguments!!.getLong("id"), ::back, onBackup = { open("backup") })

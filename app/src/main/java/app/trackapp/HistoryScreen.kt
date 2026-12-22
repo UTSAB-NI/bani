@@ -58,16 +58,18 @@ import java.util.Locale
 
 /** A calendar of every day, and what was done on the chosen one. Only notes can still be changed. */
 @Composable
-fun HistoryScreen(trackerId: Long, onBack: () -> Unit, onPhoto: (Long) -> Unit) {
+fun HistoryScreen(trackerId: Long, onBack: () -> Unit, onPhoto: (Long) -> Unit, onCharts: () -> Unit) {
     val app = LocalContext.current.app
     val journey by app.journey(trackerId).collectAsStateWithLifecycle()
     val today = rememberToday()
     var chosen by rememberSaveable { mutableLongStateOf(today) }
     var monthStart by rememberSaveable { mutableLongStateOf(LocalDate.ofEpochDay(today).withDayOfMonth(1).toEpochDay()) }
 
-    Scaffold(topBar = { TopAppBar(title = { Text("History") }, navigationIcon = { BackButton(onBack) }) }) { inner ->
+    Scaffold(topBar = { TopAppBar(title = { Text("History") }, navigationIcon = { BackButton(onBack) }, actions = { TextButton(onCharts) { Text("Charts") } }) }) { inner ->
         val j = journey ?: return@Scaffold
         val care = remember(j, today) { careDays(j.items, j.entries, today) }
+        val gym = j.tracker.kind == Kind.EXERCISE
+        val workouts = remember(j) { j.workouts.map { it.day }.toSet() }
         val quiet = MaterialTheme.colorScheme.onSurfaceVariant
         Column(
             Modifier.fillMaxSize().padding(inner).imePadding().verticalScroll(rememberScrollState())
@@ -84,9 +86,13 @@ fun HistoryScreen(trackerId: Long, onBack: () -> Unit, onPhoto: (Long) -> Unit) 
                 ) { Text("Later") }
             }
             AnimatedContent(month, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "month") { shown ->
-                Month(shown, today, chosen, j.leafDays, { care.getOrNull(care.lastIndex - (today - it).toInt()) }) { chosen = it }
+                Month(
+                    shown, today, chosen, j.leafDays,
+                    { day -> if (gym) CareDay.KEPT.takeIf { day in workouts } else care.getOrNull(care.lastIndex - (today - day).toInt()) },
+                    kept = if (gym) ", workout done" else ", all care done",
+                ) { chosen = it }
             }
-            Text("Filled: all care done. Ring: care missed. Green dot: a leaf that day.", color = quiet, style = MaterialTheme.typography.bodySmall)
+            Text(if (gym) "Filled: workout done. Green dot: a photo or number that day." else "Filled: all care done. Ring: care missed. Green dot: a leaf that day.", color = quiet, style = MaterialTheme.typography.bodySmall)
 
             Text(dayText(chosen), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.headlineSmall)
             Text(journeyLabel(j.tracker.startDay, chosen), color = quiet)
@@ -104,6 +110,8 @@ fun HistoryScreen(trackerId: Long, onBack: () -> Unit, onPhoto: (Long) -> Unit) 
             val numbers = j.items.filter { it.kind == ItemKind.NUMBER }
                 .mapNotNull { item -> j.entries.firstOrNull { it.itemId == item.id && it.day == chosen }?.let { item.name to it.value } }
             numbers.forEach { (name, value) -> Text("$name: ${numberText(value)}", style = MaterialTheme.typography.titleMedium) }
+            val lifts = j.lifts.filter { it.day == chosen }
+            lifts.forEach { Text("${it.name}: ${it.text(j.weightUnit)}", style = MaterialTheme.typography.titleMedium) }
             val photos = j.photos.filter { it.day == chosen }
             if (photos.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
                 photos.forEach { photo ->
@@ -117,8 +125,8 @@ fun HistoryScreen(trackerId: Long, onBack: () -> Unit, onPhoto: (Long) -> Unit) 
                     }
                 }
             }
-            if (reports.isEmpty() && numbers.isEmpty() && photos.isEmpty()) Text("Nothing was logged on this day.", color = quiet)
-            key(chosen) { NoteField(trackerId, chosen, j.notes) }
+            if (reports.isEmpty() && lifts.isEmpty() && numbers.isEmpty() && photos.isEmpty()) Text("Nothing was logged on this day.", color = quiet)
+            key(chosen) { NoteField(j.tracker, chosen, j.notes) }
 
             val others = j.notes.filter { it.day != chosen }
             if (others.isNotEmpty()) Text("Other notes", style = MaterialTheme.typography.titleLarge)
@@ -138,7 +146,7 @@ fun HistoryScreen(trackerId: Long, onBack: () -> Unit, onPhoto: (Long) -> Unit) 
 }
 
 @Composable
-private fun Month(month: YearMonth, today: Long, chosen: Long, leafDays: Set<Long>, care: (Long) -> CareDay?, onChoose: (Long) -> Unit) = Column {
+private fun Month(month: YearMonth, today: Long, chosen: Long, leafDays: Set<Long>, care: (Long) -> CareDay?, kept: String, onChoose: (Long) -> Unit) = Column {
     val colors = MaterialTheme.colorScheme
     Row(Modifier.clearAndSetSemantics {}) {
         DayOfWeek.entries.forEach {
@@ -155,7 +163,7 @@ private fun Month(month: YearMonth, today: Long, chosen: Long, leafDays: Set<Lon
             if (number !in 1..month.lengthOfMonth()) { Spacer(Modifier.weight(1f)); continue }
             val day = month.atDay(number).toEpochDay()
             val state = if (day <= today) care(day) else null
-            val words = when (state) { CareDay.KEPT -> ", all care done"; CareDay.MISSED -> ", care missed"; else -> "" }
+            val words = when (state) { CareDay.KEPT -> kept; CareDay.MISSED -> ", care missed"; else -> "" }
             Box(
                 Modifier.weight(1f).aspectRatio(1f).clip(CircleShape).clickable(enabled = day <= today) { onChoose(day) }
                     .semantics { contentDescription = dayText(day) + words; selected = day == chosen },

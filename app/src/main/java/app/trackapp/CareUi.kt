@@ -50,6 +50,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -155,6 +157,18 @@ fun CareIcon(care: Care, modifier: Modifier) = Canvas(modifier.background(Color.
             drawCircle(Color.White, u * 0.07f, Offset(u * 0.5f, u * 0.57f))
         }
         Care.OTHER -> drawFlower(center, u * 0.28f)
+        Care.WORKOUT -> withTransform({ scale(u / 64f, u / 64f, Offset.Zero) }) { drawBell(Offset(32f, 32f), turn = -28f) }
+        Care.WEIGHT -> {
+            drawRoundRect(Water, Offset(u * 0.22f, u * 0.25f), Size(u * 0.56f, u * 0.53f), CornerRadius(u * 0.14f))
+            drawArc(Color.White, 180f, 180f, true, Offset(u * 0.34f, u * 0.32f), Size(u * 0.32f, u * 0.32f))
+            drawLine(Color(0xFFE5533D), Offset(u * 0.5f, u * 0.47f), Offset(u * 0.56f, u * 0.38f), u * 0.04f, StrokeCap.Round)
+        }
+        Care.PHOTO -> {
+            drawRoundRect(Ink, Offset(u * 0.2f, u * 0.33f), Size(u * 0.6f, u * 0.43f), CornerRadius(u * 0.11f))
+            drawRoundRect(Ink, Offset(u * 0.39f, u * 0.25f), Size(u * 0.22f, u * 0.13f), CornerRadius(u * 0.05f))
+            drawCircle(Color.White, u * 0.14f, Offset(u * 0.5f, u * 0.55f))
+            drawCircle(Water, u * 0.08f, Offset(u * 0.5f, u * 0.55f))
+        }
     }
 }
 
@@ -179,7 +193,8 @@ fun CareScene(show: CareShow, progress: () -> Float, modifier: Modifier) = Canva
         Care.DROPS -> rain(p, soil, u)
         Care.WASH -> foam(p, soil, u)
         Care.PILL -> sparkles(p, soil, u)
-        Care.OTHER -> petals(p, soil, u, 14)
+        Care.WORKOUT -> petals(p, soil, u, 44)
+        Care.OTHER, Care.WEIGHT, Care.PHOTO -> petals(p, soil, u, 14)
     }
     if (show.finale) {
         petals(p, soil, u, 40)
@@ -290,27 +305,31 @@ fun CareSheet(item: Item, onSave: (Item) -> Unit, onRemove: () -> Unit, onClose:
     var goal by rememberSaveable(item.id) { mutableIntStateOf(item.weekly.coerceAtLeast(1)) }
     var addingTime by rememberSaveable { mutableStateOf(false) }
 
+    // The gym counts workouts, so that task always stays a weekly goal and cannot be renamed or removed.
+    val workout = item.care == Care.WORKOUT
+
     Sheet(onClose) { close ->
         Column(
             Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp),
             Arrangement.spacedBy(12.dp),
         ) {
             val words = KeyboardOptions(KeyboardCapitalization.Sentences)
-            OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true, keyboardOptions = words)
-            OutlinedTextField(
+            if (workout) Text("Workouts a week", style = MaterialTheme.typography.headlineSmall)
+            else OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true, keyboardOptions = words)
+            if (!workout) OutlinedTextField(
                 hint, { hint = it }, Modifier.fillMaxWidth(), label = { Text("Instruction, such as Empty stomach") },
                 singleLine = true, keyboardOptions = words,
             )
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Care.entries.forEach { FilterChip(care == it, { care = it }, { Text(it.label) }) }
+            if (!workout) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Care.entries.filter { it.pickable }.forEach { FilterChip(care == it, { care = it }, { Text(it.label) }) }
             }
-            Text("How often", style = MaterialTheme.typography.titleLarge)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!workout) Text("How often", style = MaterialTheme.typography.titleLarge)
+            if (!workout) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Often.entries.forEach { FilterChip(often == it, { often = it; if (it == Often.WEEKLY) times = times.take(1) }, { Text(it.label) }) }
             }
             if (often == Often.WEEKLY) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    (1..6).forEach { n ->
+                    (1..if (workout) 7 else 6).forEach { n ->
                         FilterChip(goal == n, { goal = n }, { Text("$n") }, Modifier.semantics { contentDescription = if (n == 1) "Once a week" else "$n times a week" })
                     }
                 }
@@ -365,7 +384,7 @@ fun CareSheet(item: Item, onSave: (Item) -> Unit, onRemove: () -> Unit, onClose:
                 },
                 Modifier.fillMaxWidth(), enabled = name.isNotBlank(),
             )
-            TextButton({ onRemove(); close() }) { Text("Remove task", color = MaterialTheme.colorScheme.error) }
+            if (!workout) TextButton({ onRemove(); close() }) { Text("Remove task", color = MaterialTheme.colorScheme.error) }
         }
     }
     if (addingTime) TimeDialog(times.lastOrNull() ?: 480, { times = (times + it).distinct().sorted() }, { addingTime = false })

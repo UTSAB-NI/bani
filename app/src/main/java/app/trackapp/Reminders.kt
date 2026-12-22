@@ -127,13 +127,13 @@ object Reminders {
 
     fun notifyDose(context: Context, item: Item, slot: Int, week: String) = show(context, CARE_TAG, item.id.toInt(), "Care") {
         setContentTitle(if (again(item.timeList()[slot], item.repeatEvery)) "Still to do: ${item.name}" else item.name)
-            .setContentText(listOf(week, item.hint).filter { it.isNotEmpty() }.joinToString(". ").ifEmpty { "It's time. Your plant is waiting." })
+            .setContentText(listOf(week, item.hint).filter { it.isNotEmpty() }.joinToString(". ").ifEmpty { "It's time." })
             .setTimeoutAfter(millisUntil(nudgeEnd(item.timeList(), slot)))
             .addAction(0, "Done", doseIntent(context, item.id, slot, ACTION_DONE))
             .addAction(0, if (item.doses() > 1) "Skip this time" else "Skip today", doseIntent(context, item.id, slot, ACTION_SKIP))
             // A locked screen that hides private content shows this instead of the medicine name.
             .setPublicVersion(
-                NotificationCompat.Builder(context, "Care").setSmallIcon(R.drawable.ic_notification).setContentTitle("Your plant needs care").build()
+                NotificationCompat.Builder(context, "Care").setSmallIcon(R.drawable.ic_notification).setContentTitle("Time for your routine").build()
             )
     }
 

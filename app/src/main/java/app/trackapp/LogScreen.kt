@@ -62,7 +62,7 @@ fun LogScreen(trackerId: Long, onBack: () -> Unit, onHistory: () -> Unit) {
             Arrangement.spacedBy(12.dp),
         ) {
             Text("Today locks at midnight. What is not ticked by then stays missed.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (items.isEmpty()) Text("To log medicines or numbers, add them with the pencil in the garden.")
+            if (items.isEmpty()) Text("To log medicines or numbers, add them with the pencil on the home page.")
             // Tasks not due today stay at the end, because they can still be done early.
             items.filter { it.kind == ItemKind.CHECK }.sortedBy { it.due(day, entries.tickedDays(it.id)) == Due.NO }.forEach { item ->
                 val mine = entries.filter { it.itemId == item.id }.associate { it.day to it.value.toInt() }
@@ -115,14 +115,15 @@ fun LogScreen(trackerId: Long, onBack: () -> Unit, onHistory: () -> Unit) {
             items.filter { it.kind == ItemKind.NUMBER }.forEach { item ->
                 key(item.id, day) { NumberField(item, day, entries.filter { it.itemId == item.id }) }
             }
-            key(day) { NoteField(trackerId, day, notes) }
+            if (j.tracker.kind == Kind.EXERCISE) LiftSection(j, day)
+            key(day) { NoteField(j.tracker, day, notes) }
         }
     }
 }
 
 /** Notes stay open on past days: they change no result, and are the place to say "took it, forgot to tick". */
 @Composable
-fun NoteField(trackerId: Long, day: Long, notes: List<Note>) {
+fun NoteField(tracker: Tracker, day: Long, notes: List<Note>) {
     val app = LocalContext.current.app
     var text by rememberSaveable { mutableStateOf(notes.firstOrNull { it.day == day }?.text.orEmpty()) }
     OutlinedTextField(
@@ -130,11 +131,11 @@ fun NoteField(trackerId: Long, day: Long, notes: List<Note>) {
         { new ->
             text = new
             app.scope.launch {
-                if (new.isBlank()) app.dao.clearNote(trackerId, day) else app.dao.put(Note(trackerId, day, new))
+                if (new.isBlank()) app.dao.clearNote(tracker.id, day) else app.dao.put(Note(tracker.id, day, new))
             }
         },
         Modifier.fillMaxWidth(), label = { Text("Note") }, minLines = 3,
-        supportingText = { Text("Side effects, shedding, anything to tell your doctor") },
+        supportingText = { Text(if (tracker.kind == Kind.EXERCISE) "How it felt, aches, anything to remember" else "Side effects, shedding, anything to tell your doctor") },
         keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
     )
 }
