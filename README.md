@@ -12,6 +12,13 @@ It was made for hair treatment, and also works for weight loss or anything else 
 
 The screenshots use made-up data.
 
+## Install
+
+1. Download the APK from the [latest release](https://github.com/UTSAB-NI/bani/releases/latest) on an Android 10 or newer phone.
+2. Open it, and allow installs from that app if Android asks. Play Protect may warn you because Bani is not on the Play Store.
+
+To update, install the newer APK over the old one. Your data stays. Do not uninstall first: that erases everything. Bani does not check for updates itself.
+
 ## Features
 
 **Medicines and habits**
