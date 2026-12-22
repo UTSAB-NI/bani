@@ -1,0 +1,447 @@
+package app.trackapp
+
+import android.app.Application
+import android.content.Context
+import android.net.Uri
+import android.webkit.MimeTypeMap
+import androidx.exifinterface.media.ExifInterface
+import androidx.room.AutoMigration
+import androidx.room.ColumnInfo
+import androidx.room.Dao
+import androidx.room.Database
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
+import androidx.room.Insert
+import androidx.room.PrimaryKey
+import androidx.room.Query
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.room.Transaction
+import androidx.room.Update
+import androidx.room.Upsert
+import androidx.room.migration.AutoMigrationSpec
+import androidx.sqlite.db.SupportSQLiteDatabase
+import coil3.ImageLoader
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
+import coil3.request.crossfade
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeParseException
+import java.util.UUID
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** One journey, such as Hair or Weight. Days are stored as [LocalDate.toEpochDay]. */
+@Entity
+data class Tracker(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val startDay: Long,
+    val kind: Kind,
+    /** Note to the future self, readable from day [LETTER_DAY]. */
+    val letter: String? = null,
+    /** Daily reminder as minutes after midnight. */
+    val remindAt: Int? = null,
+    /** Minutes between repeats of a missed photo reminder; 0 rings once. */
+    @ColumnInfo(defaultValue = "30") val remindEvery: Int = 30,
+)
+
+@Entity(
+    foreignKeys = [ForeignKey(Tracker::class, ["id"], ["trackerId"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index("trackerId")],
+)
+data class Angle(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val trackerId: Long,
+    val name: String,
+    /** False once the user stops shooting it; its old photos stay. */
+    @ColumnInfo(defaultValue = "1") val active: Boolean = true,
+)
+
+enum class ItemKind { CHECK, NUMBER }
+
+/** Something logged daily besides photos: a tick such as a medicine, or a number such as weight. */
+@Entity(
+    foreignKeys = [ForeignKey(Tracker::class, ["id"], ["trackerId"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index("trackerId")],
+)
+data class Item(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val trackerId: Long,
+    val name: String,
+    val kind: ItemKind,
+    val active: Boolean = true,
+    @ColumnInfo(defaultValue = "OTHER") val care: Care = Care.OTHER,
+    /** Short instruction, such as "Empty stomach". */
+    @ColumnInfo(defaultValue = "") val hint: String = "",
+    /** Weekdays it is due: bit 0 is Monday. */
+    @ColumnInfo(defaultValue = "127") val days: Int = EVERY_DAY,
+    /** Reminder times as minutes after midnight, comma separated. Empty means once a day, no reminder. */
+    @ColumnInfo(defaultValue = "") val times: String = "",
+    /** Above 0: due this many times a week on any days, ignoring [days], at most once a day. */
+    @ColumnInfo(defaultValue = "0") val weekly: Int = 0,
+    /** Minutes between repeats of a missed reminder; 0 rings once. */
+    @ColumnInfo(defaultValue = "30") val repeatEvery: Int = 30,
+)
+
+/** One item's value on one day. For a checklist item, bit n of the value means its n-th time that day is done. */
+@Entity(
+    primaryKeys = ["itemId", "day"],
+    foreignKeys = [ForeignKey(Item::class, ["id"], ["itemId"], onDelete = ForeignKey.CASCADE)],
+)
+data class Entry(
+    val itemId: Long, val day: Long, val value: Double,
+    /** When each of the day's times was ticked; see [doneMinute]. */
+    @ColumnInfo(defaultValue = "") val doneAt: String = "",
+)
+
+@Entity(
+    primaryKeys = ["trackerId", "day"],
+    foreignKeys = [ForeignKey(Tracker::class, ["id"], ["trackerId"], onDelete = ForeignKey.CASCADE)],
+)
+data class Note(val trackerId: Long, val day: Long, val text: String)
+
+@Entity(
+    foreignKeys = [ForeignKey(Angle::class, ["id"], ["angleId"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index("angleId")],
+)
+data class Photo(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val angleId: Long,
+    val day: Long,
+    val takenAt: Long,
+    val fileName: String,
+    /** Added on the day it was taken. Older imports fill the album but cannot fill a missed day. */
+    @ColumnInfo(defaultValue = "1") val live: Boolean = true,
+)
+
+@Dao
+interface TrackDao {
+    @Query("SELECT * FROM Tracker ORDER BY id")
+    fun trackers(): Flow<List<Tracker>>
+
+    @Query("SELECT * FROM Tracker WHERE id = :id")
+    fun tracker(id: Long): Flow<Tracker?>
+
+    @Query("SELECT * FROM Angle WHERE trackerId = :trackerId ORDER BY id")
+    fun angles(trackerId: Long): Flow<List<Angle>>
+
+    @Query(
+        "SELECT Photo.* FROM Photo JOIN Angle ON Angle.id = Photo.angleId " +
+            "WHERE Angle.trackerId = :trackerId ORDER BY day DESC, takenAt DESC"
+    )
+    fun photos(trackerId: Long): Flow<List<Photo>>
+
+    @Query("SELECT * FROM Photo WHERE id = :id")
+    fun photo(id: Long): Flow<Photo?>
+
+    @Query("SELECT * FROM Item WHERE trackerId = :trackerId ORDER BY id")
+    fun items(trackerId: Long): Flow<List<Item>>
+
+    @Query("SELECT Entry.* FROM Entry JOIN Item ON Item.id = Entry.itemId WHERE Item.trackerId = :trackerId ORDER BY day DESC")
+    fun entries(trackerId: Long): Flow<List<Entry>>
+
+    @Query("SELECT * FROM Note WHERE trackerId = :trackerId ORDER BY day DESC")
+    fun notes(trackerId: Long): Flow<List<Note>>
+
+    /** Days that grow a leaf: a photo or a number. Ticks never count, so the game cannot reward taking medicine. */
+    @Query(
+        "SELECT Photo.day FROM Photo JOIN Angle ON Angle.id = Photo.angleId WHERE Angle.trackerId = :trackerId AND Photo.live = 1 " +
+            "UNION SELECT Entry.day FROM Entry JOIN Item ON Item.id = Entry.itemId " +
+            "WHERE Item.trackerId = :trackerId AND Item.kind = 'NUMBER'"
+    )
+    fun leafDays(trackerId: Long): Flow<List<Long>>
+
+    @Insert suspend fun insert(item: Item): Long
+    @Update suspend fun update(item: Item)
+
+    @Query("SELECT * FROM Item WHERE id = :id")
+    suspend fun item(id: Long): Item?
+
+    @Query("SELECT * FROM Item WHERE active = 1 AND times != ''")
+    suspend fun timedItems(): List<Item>
+
+    @Query("SELECT * FROM Entry WHERE itemId = :itemId AND day = :day")
+    suspend fun entry(itemId: Long, day: Long): Entry?
+
+    @Transaction
+    suspend fun setDone(itemId: Long, day: Long, slot: Int, done: Boolean) {
+        val old = entry(itemId, day)
+        val before = old?.value?.toInt() ?: 0
+        val after = if (done) before or (1 shl slot) else before and (1 shl slot).inv()
+        val now = LocalTime.now().let { it.hour * 60 + it.minute }
+        if (after == 0) clearEntry(itemId, day)
+        else if (after != before) put(Entry(itemId, day, after.toDouble(), withDoneMinute(old?.doneAt.orEmpty(), slot, now.takeIf { done })))
+    }
+
+    @Query("UPDATE Tracker SET remindEvery = :minutes WHERE id = :id")
+    suspend fun setRemindEvery(id: Long, minutes: Int)
+
+    @Query("SELECT day FROM Entry WHERE itemId = :itemId AND day >= :from")
+    suspend fun tickedDays(itemId: Long, from: Long): List<Long>
+
+    @Query("SELECT * FROM Item WHERE trackerId = :trackerId")
+    suspend fun itemsNow(trackerId: Long): List<Item>
+
+    @Query("SELECT * FROM Angle WHERE trackerId = :trackerId")
+    suspend fun anglesNow(trackerId: Long): List<Angle>
+
+    @Query("SELECT * FROM Tracker")
+    suspend fun trackersNow(): List<Tracker>
+
+    /** Adds the item, or returns the one already there, so a double tap cannot create twins. */
+    @Transaction
+    suspend fun addItem(item: Item): Long =
+        itemsNow(item.trackerId).firstOrNull { it.kind == item.kind && it.name.equals(item.name, ignoreCase = true) }?.id ?: insert(item)
+
+    @Transaction
+    suspend fun addAngle(angle: Angle) {
+        if (anglesNow(angle.trackerId).none { it.name.equals(angle.name, ignoreCase = true) }) insert(angle)
+    }
+
+    @Insert suspend fun insert(angle: Angle)
+    @Upsert suspend fun put(entry: Entry)
+    @Upsert suspend fun put(note: Note)
+
+    @Query("DELETE FROM Entry WHERE itemId = :itemId AND day = :day")
+    suspend fun clearEntry(itemId: Long, day: Long)
+
+    @Query("DELETE FROM Note WHERE trackerId = :trackerId AND day = :day")
+    suspend fun clearNote(trackerId: Long, day: Long)
+
+    @Query("UPDATE Tracker SET name = :name WHERE id = :id")
+    suspend fun renameTracker(id: Long, name: String)
+
+    @Query("UPDATE Tracker SET startDay = :day WHERE id = :id")
+    suspend fun setStartDay(id: Long, day: Long)
+
+    @Query("UPDATE Tracker SET remindAt = :minutes WHERE id = :id")
+    suspend fun setReminder(id: Long, minutes: Int?)
+
+    @Query("DELETE FROM Tracker WHERE id = :id")
+    suspend fun deleteTracker(id: Long)
+
+    @Query("UPDATE Angle SET name = :name WHERE id = :id")
+    suspend fun renameAngle(id: Long, name: String)
+
+    @Query("UPDATE Angle SET active = :active WHERE id = :id")
+    suspend fun setAngleActive(id: Long, active: Boolean)
+
+    @Query("DELETE FROM Angle WHERE id = :id AND NOT EXISTS (SELECT 1 FROM Photo WHERE angleId = :id)")
+    suspend fun deleteUnusedAngle(id: Long): Int
+
+    @Query("UPDATE Item SET name = :name WHERE id = :id")
+    suspend fun renameItem(id: Long, name: String)
+
+    @Query("UPDATE Item SET active = :active WHERE id = :id")
+    suspend fun setItemActive(id: Long, active: Boolean)
+
+    @Query("DELETE FROM Item WHERE id = :id AND NOT EXISTS (SELECT 1 FROM Entry WHERE itemId = :id)")
+    suspend fun deleteUnusedItem(id: Long): Int
+
+    @Query("UPDATE Photo SET angleId = :angleId WHERE id = :id")
+    suspend fun setAngle(id: Long, angleId: Long)
+
+    /** Removing never loses history: an angle with photos is only hidden. */
+    @Transaction
+    suspend fun removeAngle(id: Long) {
+        if (deleteUnusedAngle(id) == 0) setAngleActive(id, false)
+    }
+
+    @Transaction
+    suspend fun removeItem(id: Long) {
+        if (deleteUnusedItem(id) == 0) setItemActive(id, false)
+    }
+
+    @Insert suspend fun insert(tracker: Tracker): Long
+    @Insert suspend fun insert(angles: List<Angle>)
+    @Insert suspend fun insert(photo: Photo)
+
+    @Query("UPDATE Tracker SET letter = :letter WHERE id = :id")
+    suspend fun setLetter(id: Long, letter: String)
+
+    /** Only for imports: a corrected date never turns a missed day into a logged one. */
+    @Query("UPDATE Photo SET day = :day, live = 0 WHERE id = :id")
+    suspend fun setDay(id: Long, day: Long)
+
+    @Query("DELETE FROM Photo WHERE id = :id")
+    suspend fun deletePhoto(id: Long)
+
+    @Transaction
+    suspend fun createTracker(name: String, startDay: Long, kind: Kind, angles: List<String>, items: List<Item>) {
+        if (trackersNow().any { it.name.equals(name, ignoreCase = true) }) return
+        val id = insert(Tracker(name = name, startDay = startDay, kind = kind))
+        insert(angles.map { Angle(trackerId = id, name = it) })
+        items.forEach { insert(it.copy(trackerId = id)) }
+    }
+}
+
+const val DB_VERSION = 6
+
+/** The old hair wash preset had fixed days only because there was no weekly goal yet. */
+class WashGoal : AutoMigrationSpec {
+    override fun onPostMigrate(db: SupportSQLiteDatabase) =
+        db.execSQL("UPDATE Item SET weekly = 2 WHERE care = 'WASH' AND days = 9 AND times NOT LIKE '%,%'")
+}
+const val DB_NAME = "track.db"
+
+@Database(
+    entities = [Tracker::class, Angle::class, Photo::class, Item::class, Entry::class, Note::class],
+    version = DB_VERSION,
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5, spec = WashGoal::class), AutoMigration(from = 5, to = 6)],
+)
+abstract class TrackDb : RoomDatabase() {
+    abstract fun dao(): TrackDao
+}
+
+/** Everything about one journey, loaded together so a screen never shows half of it. */
+class Journey(
+    val tracker: Tracker, val angles: List<Angle>, val photos: List<Photo>,
+    val items: List<Item>, val entries: List<Entry>, val notes: List<Note>, val leafDays: Set<Long>,
+)
+
+class TrackApp : Application(), SingletonImageLoader.Factory {
+    val db by lazy { Room.databaseBuilder(this, TrackDb::class.java, DB_NAME).build() }
+    val dao by lazy { db.dao() }
+    val photos by lazy { PhotoStore(this, dao) }
+
+    val trackers by lazy { dao.trackers().stateIn(scope, SharingStarted.WhileSubscribed(5000), null) }
+    private val journeys = HashMap<Long, StateFlow<Journey?>>()
+
+    /** Shared and remembered, so a screen opens with its data in the first frame instead of flashing empty. */
+    fun journey(id: Long): StateFlow<Journey?> = journeys.getOrPut(id) {
+        combine(
+            combine(dao.tracker(id), dao.angles(id), dao.photos(id), ::Triple),
+            combine(dao.items(id), dao.entries(id), dao.notes(id), ::Triple),
+            dao.leafDays(id),
+        ) { (tracker, angles, photos), (items, entries, notes), days ->
+            tracker?.let { Journey(it, angles, photos, items, entries, notes, days.toSet()) }
+        }.flowOn(Dispatchers.Default).stateIn(scope, SharingStarted.WhileSubscribed(5000), null)
+    }
+
+    override fun newImageLoader(context: PlatformContext) = ImageLoader.Builder(context).crossfade(180).build()
+
+    /** For writes that must finish even if the user leaves the screen at once. */
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    override fun onCreate() {
+        super.onCreate()
+        Backup.applyPending(this) // must run before anything opens the database
+        scope.launch { Reminders.scheduleAll(this@TrackApp) }
+    }
+}
+
+val Context.app get() = applicationContext as TrackApp
+
+/** Photo files live in app-private storage, so the gallery and other apps never see them. */
+class PhotoStore(private val context: Context, private val dao: TrackDao) {
+    private val dir = File(context.filesDir, "photos").apply { mkdirs() }
+
+    fun file(photo: Photo) = File(dir, photo.fileName)
+
+    /** Moves a reviewed camera shot into permanent storage. */
+    suspend fun keep(shot: File, angleId: Long) = withContext(Dispatchers.IO + NonCancellable) {
+        val now = System.currentTimeMillis()
+        val target = File(dir, "${UUID.randomUUID()}.jpg")
+        Files.move(shot.toPath(), target.toPath())
+        insertOrDiscard(Photo(angleId = angleId, day = dayOf(now), takenAt = now, fileName = target.name), target)
+    }
+
+    /** Copies picked photos in. Returns how many failed. */
+    suspend fun import(uris: List<Uri>, angleId: Long): Int = withContext(Dispatchers.IO + NonCancellable) {
+        uris.count { uri -> runCatching { importOne(uri, angleId) }.isFailure }
+    }
+
+    private suspend fun importOne(uri: Uri, angleId: Long) {
+        val resolver = context.contentResolver
+        val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(resolver.getType(uri)) ?: "jpg"
+        val target = File(dir, "${UUID.randomUUID()}.$ext")
+        try {
+            val input = resolver.openInputStream(uri) ?: throw IOException("Cannot open $uri")
+            input.use { source -> target.outputStream().use { source.copyTo(it) } }
+        } catch (e: Exception) {
+            target.delete()
+            throw e
+        }
+        val now = System.currentTimeMillis()
+        val known = exifMillis(target) ?: pickerMillis(uri)
+        val takenAt = known ?: now
+        // A photo with no date of its own does not count, and its date can be corrected.
+        val live = known != null && dayOf(known) == dayOf(now)
+        insertOrDiscard(Photo(angleId = angleId, day = dayOf(takenAt), takenAt = takenAt, fileName = target.name, live = live), target)
+    }
+
+    private suspend fun insertOrDiscard(photo: Photo, file: File) {
+        try {
+            dao.insert(photo)
+        } catch (e: Exception) {
+            file.delete()
+            throw e
+        }
+    }
+
+    suspend fun delete(photo: Photo) = withContext(Dispatchers.IO + NonCancellable) {
+        dao.deletePhoto(photo.id)
+        file(photo).delete()
+    }
+
+    suspend fun deleteTracker(id: Long) = withContext(Dispatchers.IO + NonCancellable) {
+        val files = dao.photos(id).first().map(::file)
+        dao.deleteTracker(id)
+        files.forEach { it.delete() }
+    }
+
+    private fun exifMillis(file: File): Long? =
+        runCatching { ExifInterface(file).getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL) }.getOrNull()
+            ?.let(::parseExifDate)
+
+    private fun pickerMillis(uri: Uri): Long? = runCatching {
+        context.contentResolver.query(uri, arrayOf("datetaken"), null, null, null)?.use {
+            if (it.moveToFirst() && !it.isNull(0)) it.getLong(0).takeIf { ms -> ms > 0 } else null
+        }
+    }.getOrNull()
+}
+
+private val exifFormat = DateTimeFormatter.ofPattern("yyyy:MM:dd HH:mm:ss")
+
+/** EXIF dates carry no time zone, so they are read as local time. */
+fun parseExifDate(text: String, zone: ZoneId = ZoneId.systemDefault()): Long? = try {
+    LocalDateTime.parse(text.trim(), exifFormat).atZone(zone).toInstant().toEpochMilli()
+} catch (_: DateTimeParseException) {
+    null
+}
+
+fun dayOf(millis: Long, zone: ZoneId = ZoneId.systemDefault()): Long =
+    Instant.ofEpochMilli(millis).atZone(zone).toLocalDate().toEpochDay()
+
+/** The start day is Week 1, Day 1. */
+fun journeyLabel(startDay: Long, day: Long): String {
+    val elapsed = day - startDay
+    return if (elapsed < 0) "Before start" else "Week ${elapsed / 7 + 1}, day ${elapsed + 1}"
+}
+
+/** The angle to shoot next: the first one after [current], wrapping round, that has no photo today. */
+fun nextAngle(angles: List<Long>, current: Long, doneToday: Set<Long>): Long? {
+    val at = angles.indexOf(current)
+    return (angles.drop(at + 1) + angles.take(at + 1)).firstOrNull { it != current && it !in doneToday }
+}

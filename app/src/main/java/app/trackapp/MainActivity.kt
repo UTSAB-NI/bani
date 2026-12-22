@@ -1,0 +1,73 @@
+package app.trackapp
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent { TrackTheme { Surface { Nav() } } }
+    }
+}
+
+@Composable
+private fun Nav() {
+    val nav = rememberNavController()
+    // Ignores the second of two fast taps, which would otherwise pop the garden and leave a blank screen.
+    fun back() { if (nav.previousBackStackEntry != null) nav.popBackStack() }
+    fun open(route: String) = nav.navigate(route) { launchSingleTop = true }
+    fun id(name: String) = navArgument(name) { type = NavType.LongType }
+    NavHost(
+        nav, startDestination = "garden",
+        enterTransition = { pageEnter }, exitTransition = { pageExit },
+        popEnterTransition = { pageReturn }, popExitTransition = { pageLeave },
+        // Without these the library swaps in its own shrinking card for swipes.
+        predictivePopEnterTransition = { pageReturn }, predictivePopExitTransition = { pageLeave },
+    ) {
+        composable("garden") {
+            GardenScreen(
+                onCamera = { id, angle -> open("camera/$id/$angle") },
+                onOpen = ::open,
+            )
+        }
+        composable("album/{id}", listOf(id("id"))) { entry ->
+            val trackerId = entry.arguments!!.getLong("id")
+            AlbumScreen(trackerId, onBack = ::back, onPhoto = { open("photo/$trackerId/$it") })
+        }
+        composable("path/{id}", listOf(id("id"))) { entry ->
+            PathScreen(entry.arguments!!.getLong("id"), onBack = ::back)
+        }
+        composable("log/{id}", listOf(id("id"))) { entry ->
+            val trackerId = entry.arguments!!.getLong("id")
+            LogScreen(trackerId, ::back, onHistory = { open("history/$trackerId") })
+        }
+        composable("history/{id}", listOf(id("id"))) { entry ->
+            val trackerId = entry.arguments!!.getLong("id")
+            HistoryScreen(trackerId, ::back, onPhoto = { open("photo/$trackerId/$it") })
+        }
+        composable("edit/{id}", listOf(id("id"))) { entry ->
+            EditScreen(entry.arguments!!.getLong("id"), ::back, onBackup = { open("backup") })
+        }
+        composable("backup") { BackupScreen(::back) }
+        composable("camera/{id}/{angle}", listOf(id("id"), id("angle"))) { entry ->
+            CameraScreen(
+                entry.arguments!!.getLong("id"),
+                entry.arguments!!.getLong("angle"),
+                onDone = ::back,
+            )
+        }
+        composable("photo/{id}/{photo}", listOf(id("id"), id("photo"))) { entry ->
+            PhotoScreen(entry.arguments!!.getLong("id"), entry.arguments!!.getLong("photo"), onBack = ::back)
+        }
+    }
+}
