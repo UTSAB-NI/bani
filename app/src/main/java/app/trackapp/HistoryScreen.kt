@@ -10,6 +10,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -30,6 +31,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -38,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -62,10 +65,11 @@ fun HistoryScreen(trackerId: Long, onBack: () -> Unit, onPhoto: (Long) -> Unit, 
     val app = LocalContext.current.app
     val journey by app.journey(trackerId).collectAsStateWithLifecycle()
     val today = rememberToday()
+    var notesShown by rememberSaveable { mutableIntStateOf(20) } // a year of notes would slow the page down
     var chosen by rememberSaveable { mutableLongStateOf(today) }
     var monthStart by rememberSaveable { mutableLongStateOf(LocalDate.ofEpochDay(today).withDayOfMonth(1).toEpochDay()) }
 
-    Scaffold(topBar = { TopAppBar(title = { Text("History") }, navigationIcon = { BackButton(onBack) }, actions = { TextButton(onCharts) { Text("Charts") } }) }) { inner ->
+    Scaffold(topBar = { TopAppBar(title = { Text("History") }, navigationIcon = { BackButton(onBack) }, actions = { TextButton(onCharts) { Text("Stats") } }) }) { inner ->
         val j = journey ?: return@Scaffold
         val care = remember(j, today) { careDays(j.items, j.entries, today) }
         val gym = j.tracker.kind == Kind.EXERCISE
@@ -73,13 +77,14 @@ fun HistoryScreen(trackerId: Long, onBack: () -> Unit, onPhoto: (Long) -> Unit, 
         val quiet = MaterialTheme.colorScheme.onSurfaceVariant
         Column(
             Modifier.fillMaxSize().padding(inner).imePadding().verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp).padding(bottom = 32.dp),
-            Arrangement.spacedBy(12.dp),
+                .padding(horizontal = 16.dp).padding(top = 4.dp, bottom = 32.dp),
+            Arrangement.spacedBy(16.dp),
         ) {
             val month = YearMonth.from(LocalDate.ofEpochDay(monthStart))
+            Panel(gap = 8.dp) {
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                 TextButton({ monthStart = month.minusMonths(1).atDay(1).toEpochDay() }) { Text("Earlier") }
-                Text(month.format(DateTimeFormatter.ofPattern("MMMM yyyy")), style = MaterialTheme.typography.titleLarge)
+                Text(month.format(DateTimeFormatter.ofPattern("MMMM yyyy")), Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.titleLarge)
                 TextButton(
                     { monthStart = month.plusMonths(1).atDay(1).toEpochDay() },
                     enabled = month < YearMonth.from(LocalDate.ofEpochDay(today)),
@@ -92,10 +97,21 @@ fun HistoryScreen(trackerId: Long, onBack: () -> Unit, onPhoto: (Long) -> Unit, 
                     kept = if (gym) ", workout done" else ", all care done",
                 ) { chosen = it }
             }
-            Text(if (gym) "Filled: workout done. Green dot: a photo or number that day." else "Filled: all care done. Ring: care missed. Green dot: a leaf that day.", color = quiet, style = MaterialTheme.typography.bodySmall)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Legend(if (gym) "Workout done" else "All care done") { drawCircle(Marigold) }
+                if (!gym) {
+                    val ring = MaterialTheme.colorScheme.outline
+                    Legend("Care missed") { drawCircle(ring, size.width / 2 - 1.dp.toPx(), style = Stroke(2.dp.toPx())) }
+                }
+                Legend(if (gym) "Photo or number" else if (j.tracker.theme == Theme.FOOTBALL) "Logged" else "New leaf") { drawCircle(Leaf, 3.5.dp.toPx()) }
+            }
+            }
 
-            Text(dayText(chosen), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.headlineSmall)
-            Text(journeyLabel(j.tracker.startDay, chosen), color = quiet)
+            Panel {
+            Column {
+                Text(dayText(chosen), style = MaterialTheme.typography.headlineSmall)
+                Text(journeyLabel(j.tracker.startDay, chosen), color = quiet)
+            }
             val reports = j.items.filter { it.kind == ItemKind.CHECK }
                 .mapNotNull { item -> dayReport(item, j.entries, chosen, today, ::timeText)?.let { item to it } }
             reports.forEach { (item, report) ->
@@ -112,6 +128,8 @@ fun HistoryScreen(trackerId: Long, onBack: () -> Unit, onPhoto: (Long) -> Unit, 
             numbers.forEach { (name, value) -> Text("$name: ${numberText(value)}", style = MaterialTheme.typography.titleMedium) }
             val lifts = j.lifts.filter { it.day == chosen }
             lifts.forEach { Text("${it.name}: ${it.text(j.weightUnit)}", style = MaterialTheme.typography.titleMedium) }
+            val visits = j.visits.filter { it.day == chosen }
+            visits.forEach { Text(it.title + it.minute?.let { m -> " at ${timeText(m)}" }.orEmpty(), style = MaterialTheme.typography.titleMedium) }
             val photos = j.photos.filter { it.day == chosen }
             if (photos.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
                 photos.forEach { photo ->
@@ -125,12 +143,14 @@ fun HistoryScreen(trackerId: Long, onBack: () -> Unit, onPhoto: (Long) -> Unit, 
                     }
                 }
             }
-            if (reports.isEmpty() && lifts.isEmpty() && numbers.isEmpty() && photos.isEmpty()) Text("Nothing was logged on this day.", color = quiet)
+            if (reports.isEmpty() && lifts.isEmpty() && numbers.isEmpty() && photos.isEmpty() && visits.isEmpty()) Text("Nothing was logged on this day.", color = quiet)
             key(chosen) { NoteField(j.tracker, chosen, j.notes) }
+            }
 
             val others = j.notes.filter { it.day != chosen }
-            if (others.isNotEmpty()) Text("Other notes", style = MaterialTheme.typography.titleLarge)
-            others.forEach { note ->
+            if (others.isNotEmpty()) Panel {
+            Text("Other notes", style = MaterialTheme.typography.titleLarge)
+            others.take(notesShown).forEach { note ->
                 Column(
                     Modifier.fillMaxWidth().clickable {
                         chosen = note.day
@@ -138,11 +158,19 @@ fun HistoryScreen(trackerId: Long, onBack: () -> Unit, onPhoto: (Long) -> Unit, 
                     }.padding(vertical = 4.dp),
                 ) {
                     Text(dayText(note.day), style = MaterialTheme.typography.labelLarge)
-                    Text(note.text)
+                    Text(listOf(note.tagList().joinToString(", "), note.text).filter { it.isNotBlank() }.joinToString("\n"))
                 }
+            }
+            if (others.size > notesShown) TextButton({ notesShown += 20 }) { Text("Show older notes") }
             }
         }
     }
+}
+
+@Composable
+private fun Legend(text: String, mark: DrawScope.() -> Unit) = Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+    Canvas(Modifier.size(14.dp), mark)
+    Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable

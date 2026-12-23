@@ -33,6 +33,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -65,8 +66,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -242,7 +250,14 @@ private fun Shoot(trackerId: Long, startAngle: Long, onDone: () -> Unit) {
         Ghost.OFF -> null
     }
 
-    Scaffold(topBar = {
+    // A volume key takes the photo too: the button is hard to reach when shooting your own crown.
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    Scaffold(Modifier.focusRequester(focus).onPreviewKeyEvent {
+        val volume = it.key == Key.VolumeUp || it.key == Key.VolumeDown
+        if (volume && shot == null && it.type == KeyEventType.KeyDown) shoot()
+        volume && shot == null
+    }.focusable(), topBar = {
         TopAppBar(
             title = { Text(angles.firstOrNull { it.id == angleId }?.name.orEmpty()) },
             navigationIcon = { BackButton { if (shot == null) onDone() else if (!saving) discard() } },
@@ -266,6 +281,7 @@ private fun Shoot(trackerId: Long, startAngle: Long, onDone: () -> Unit) {
                 AndroidView(
                     factory = {
                         PreviewView(it).apply {
+                            keepScreenOn = true
                             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
                             setScreenFlashWindow(activity?.window)
                             this.controller = controller

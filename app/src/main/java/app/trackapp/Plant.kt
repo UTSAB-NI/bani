@@ -1,10 +1,5 @@
 package app.trackapp
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -12,12 +7,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -30,7 +28,10 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import kotlin.math.PI
 import kotlin.math.cos
@@ -38,13 +39,16 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
 
-class Sky(val top: Color, val bottom: Color, val farHill: Color, val nearHill: Color, val text: Color, val night: Boolean)
+class Sky(val top: Color, val bottom: Color, val text: Color, val night: Boolean) {
+    /** Dawn and sunset, when the sun warms everything it touches. */
+    val lowSun get() = !night && bottom.red > bottom.blue + 0.08f
+}
 
 fun skyAt(hour: Int): Sky = when (hour) {
-    in 5..7 -> Sky(Color(0xFF9CCBEA), Color(0xFFFFE0C2), Color(0xFF9CC7B4), Color(0xFF6FB287), Ink, false)
-    in 8..16 -> Sky(Color(0xFF86CFEA), Color(0xFFDDF4F2), Color(0xFF9AD6B0), Color(0xFF68BD7C), Ink, false)
-    in 17..18 -> Sky(Color(0xFFB9B5EC), Color(0xFFFFCBA8), Color(0xFF8FB0A8), Color(0xFF5E9C80), Ink, false)
-    else -> Sky(Color(0xFF14274A), Color(0xFF3C5C8F), Color(0xFF2C5265), Color(0xFF23504F), Color.White, true)
+    in 5..7 -> Sky(Color(0xFF9CCBEA), Color(0xFFFFE0C2), Ink, false)
+    in 8..16 -> Sky(Color(0xFF86CFEA), Color(0xFFDDF4F2), Ink, false)
+    in 17..18 -> Sky(Color(0xFFB9B5EC), Color(0xFFFFCBA8), Ink, false)
+    else -> Sky(Color(0xFF14274A), Color(0xFF3C5C8F), Color.White, true)
 }
 
 /** A branch hangs off [parent] at fraction [at]; [angle] (radians) is relative to the parent. */
@@ -80,54 +84,77 @@ fun GardenScene(
     growth: () -> Float, sky: Sky, happy: Boolean, ground: Float, modifier: Modifier = Modifier,
     hop: () -> Float = { 0f }, visible: () -> Boolean = { true },
 ) {
-    val loop = rememberInfiniteTransition(label = "breeze")
-    val time = loop.animateFloat(0f, 1f, infiniteRepeatable(tween(12_000, easing = LinearEasing)), label = "time")
+    val time = rememberLoop(12_000, visible)
     val painter = remember { PlantPainter() }
-    Box(modifier) {
-        // The backdrop never moves, so it is drawn once into its own texture.
+    val land = ImageBitmap.imageResource(if (sky.night) R.drawable.garden_night else R.drawable.garden_day)
+    val pot = ImageBitmap.imageResource(R.drawable.pot)
+    val cloud = ImageBitmap.imageResource(R.drawable.cloud)
+    // The rendered garden is 360 x 640, and its stone stands at y 450.
+    fun DrawScope.onLand(paint: DrawScope.() -> Unit) {
+        val scale = maxOf(size.width / 360f, size.height * ground / 450f, size.height * (1 - ground) / 190f)
+        withTransform({ translate((size.width - 360 * scale) / 2, size.height * ground - 450 * scale); scale(scale, scale, Offset.Zero) }, paint)
+    }
+    Box(modifier.clipToBounds()) {
+        // Sky, clouds and land never change, so each is drawn once into its own texture.
         Canvas(Modifier.fillMaxSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }) {
             drawRect(Brush.verticalGradient(listOf(sky.top, sky.bottom), endY = size.height * ground))
             drawSkyLights(sky)
-            drawHill(sky.farHill, ground - 0.12f, 0.05f, 0.6f)
-            drawHill(sky.nearHill, ground - 0.03f, 0.03f, 2.6f)
+        }
+        Canvas(Modifier.fillMaxSize().graphicsLayer {
+            compositingStrategy = CompositingStrategy.Offscreen
+            translationX = size.width * 0.03f * wave(if (visible()) time.value else 0f, 12f)
+        }) {
+            for ((x, y, w) in clouds) drawImage(
+                cloud, dstOffset = IntOffset((size.width * (x - w / 2)).toInt(), (size.height * ground * y).toInt()),
+                dstSize = IntSize((size.width * w).toInt(), (size.width * w * 350 / 720).toInt()),
+                alpha = if (sky.night) 0.16f else 0.92f, filterQuality = FilterQuality.Medium,
+            )
+        }
+        Canvas(Modifier.fillMaxSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }) {
+            onLand { drawImage(land, dstSize = IntSize(360, 640), colorFilter = if (sky.lowSun) dusk else null, filterQuality = FilterQuality.Medium) }
+            val u = min(size.width, size.height * 0.62f)
+            groundShadow(size.width / 2, size.height * ground, u * 0.3f, 0.16f)
         }
         Canvas(Modifier.fillMaxSize().graphicsLayer {}) {
             val now = if (visible()) time.value else 0f
             val u = min(size.width, size.height * 0.62f)
             val foot = Offset(size.width / 2, size.height * ground - u * hop())
+            drawPot(pot, foot, u, happy, sky.night, blinking = now % 0.33f > 0.318f)
             with(painter) { drawPlant(growth(), foot - Offset(0f, u * 0.235f), u, now) }
-            drawPot(foot, u, happy, sky.night, blinking = now % 0.33f > 0.318f)
         }
     }
 }
 
-private fun DrawScope.drawSkyLights(sky: Sky) {
+/** Middle, top (both as parts of the sky) and width. */
+private val clouds = listOf(Triple(0.19f, 0.24f, 0.3f), Triple(0.6f, 0.08f, 0.26f), Triple(0.85f, 0.31f, 0.24f))
+private val dusk = ColorFilter.tint(Color(0xFFFFD3B0), BlendMode.Modulate)
+
+/** The plant alone, large enough for a small round picture. */
+fun DrawScope.drawPotPlant(pot: ImageBitmap, growth: Float, sky: Sky, happy: Boolean) {
+    val u = size.width * 1.1f
+    val foot = Offset(size.width / 2, size.height * 0.94f)
+    groundShadow(foot.x, foot.y, u * 0.3f, 0.16f)
+    drawPot(pot, foot, u, happy, sky.night, blinking = false)
+    with(PlantPainter()) { drawPlant(growth, foot - Offset(0f, u * 0.235f), u, 0f) }
+}
+
+fun DrawScope.drawSkyLights(sky: Sky) {
     val center = Offset(size.width * 0.82f, size.height * 0.25f)
     val r = size.width * 0.07f
+    fun glow(color: Color, reach: Float) = drawCircle(Brush.radialGradient(listOf(color, Color.Transparent), center, r * reach), r * reach, center)
     if (sky.night) {
         for (i in 1..36) {
             val at = Offset(size.width * ((i * 0.618f) % 1f), size.height * 0.55f * ((i * 0.367f) % 1f))
             drawCircle(Color.White.copy(alpha = 0.35f + 0.4f * ((i * 0.27f) % 1f)), 1.5f + i % 3, at)
         }
-        drawCircle(Color(0xFFFFF3CF), r, center)
-        drawCircle(lerp(sky.top, sky.bottom, 0.3f), r * 0.85f, center + Offset(-r * 0.45f, -r * 0.2f))
+        glow(Color(0x73BFD4FF), 4f)
+        drawCircle(Brush.linearGradient(listOf(Color(0xFFFFFBEA), Color(0xFFE3D9B4)), center - Offset(r, r), center + Offset(r, r)), r, center)
+        for ((x, y, k) in listOf(Triple(-0.3f, -0.2f, 0.22f), Triple(0.25f, 0.3f, 0.28f), Triple(0.35f, -0.35f, 0.14f)))
+            drawCircle(Color(0x33806F4A), r * k, center + Offset(x * r, y * r))
     } else {
-        drawCircle(Color.White.copy(alpha = 0.25f), r * 1.7f, center)
-        drawCircle(Color(0xFFFFE08A), r, center)
+        glow(Color(0xB3FFF1BF), 4.5f)
+        drawCircle(Brush.radialGradient(listOf(Color(0xFFFFFBE3), Color(0xFFFFD766)), center - Offset(r * 0.3f, r * 0.3f), r * 1.5f), r, center)
     }
-}
-
-private fun DrawScope.drawHill(color: Color, top: Float, wave: Float, phase: Float) {
-    val hill = Path().apply {
-        moveTo(0f, size.height)
-        for (i in 0..24) {
-            val x = i / 24f
-            lineTo(x * size.width, size.height * (top + wave * sin(x * 2 * PI.toFloat() + phase)))
-        }
-        lineTo(size.width, size.height)
-        close()
-    }
-    drawPath(hill, color)
 }
 
 private const val LEAF_PX = 128
@@ -143,7 +170,12 @@ private val leafSprites by lazy {
     List(SHADES) { shade ->
         sprite {
             translate(0f, LEAF_PX / 2f) {
-                scale(LEAF_PX.toFloat(), LEAF_PX.toFloat(), Offset.Zero) { drawPath(leafShape, lerp(Leaf, LeafLight, shade / (SHADES - 1f))) }
+                scale(LEAF_PX.toFloat(), LEAF_PX.toFloat(), Offset.Zero) { 
+                    val color = lerp(Leaf, LeafLight, shade / (SHADES - 1f))
+                    // Light on the upper half, a crease along the middle.
+                    drawPath(leafShape, Brush.verticalGradient(listOf(lerp(color, Color.White, 0.28f), color, lerp(color, Color(0xFF0E3B2C), 0.42f)), -0.36f, 0.36f))
+                    drawLine(lerp(color, Color(0xFF0E3B2C), 0.35f), Offset(0.06f, 0f), Offset(0.9f, 0f), 0.028f, StrokeCap.Round)
+                }
             }
         }
     }
@@ -169,6 +201,7 @@ private class PlantPainter {
         val height = u * (0.13f + 0.35f * age.pow(0.55f)) * min(growth, 1f)
         val leafSize = u * (0.115f - 0.067f * age.pow(0.4f))
         val bark = lerp(Color(0xFF5DAE57), Color(0xFF80604A), min(growth / 50f, 1f))
+        val dark = lerp(bark, Color(0xFF20140F), 0.32f)
 
         for (i in 0 until n) {
             val b = branches[i]
@@ -187,7 +220,10 @@ private class PlantPainter {
             path.moveTo(baseX[i], baseY[i])
             path.quadraticTo(bendX[i], bendY[i], tipX[i], tipY[i])
             val thin = when (b.depth) { 0 -> 1f; 1 -> 0.5f; else -> 0.28f }
-            drawPath(path, bark, style = Stroke(u * (0.012f + 0.03f * age) * thin, cap = StrokeCap.Round))
+            val width = u * (0.012f + 0.03f * age) * thin
+            drawPath(path, dark, style = Stroke(width, cap = StrokeCap.Round))
+            // A narrower, lighter stroke towards the sun makes the wood round.
+            if (b.depth < 2) translate(width * 0.14f, 0f) { drawPath(path, bark, style = Stroke(width * 0.58f, cap = StrokeCap.Round)) }
         }
 
         for (i in 0 until n) {
@@ -223,23 +259,16 @@ fun DrawScope.drawFlower(center: Offset, r: Float, petals: Int = 5, color: Color
     drawCircle(heart, r * 0.36f, center)
 }
 
-private fun DrawScope.drawPot(foot: Offset, u: Float, happy: Boolean, night: Boolean, blinking: Boolean) {
+private val moonlit = ColorFilter.tint(Color(0xFFA9B8E0), BlendMode.Modulate)
+
+private fun DrawScope.drawPot(image: ImageBitmap, foot: Offset, u: Float, happy: Boolean, night: Boolean, blinking: Boolean) {
     val w = u * 0.34f
     val h = u * 0.24f
     val top = foot.y - h
-    drawOval(Color.Black.copy(alpha = 0.14f), Offset(foot.x - w * 0.52f, foot.y - h * 0.07f), Size(w * 1.04f, h * 0.17f))
-    val body = Path().apply {
-        moveTo(foot.x - w * 0.45f, top + h * 0.12f)
-        cubicTo(foot.x - w * 0.47f, top + h * 0.75f, foot.x - w * 0.36f, foot.y, foot.x - w * 0.24f, foot.y)
-        lineTo(foot.x + w * 0.24f, foot.y)
-        cubicTo(foot.x + w * 0.36f, foot.y, foot.x + w * 0.47f, top + h * 0.75f, foot.x + w * 0.45f, top + h * 0.12f)
-        close()
-    }
-    drawPath(body, Cobalt)
-    drawRoundRect(
-        Color(0xFF5B7BE6), Offset(foot.x - w * 0.52f, top), Size(w * 1.04f, h * 0.2f), CornerRadius(h * 0.1f),
+    drawImage(
+        image, dstOffset = IntOffset((foot.x - u * 0.275f).toInt(), (foot.y - u * 0.33f).toInt()), dstSize = IntSize((u * 0.55f).toInt(), (u * 0.374f).toInt()),
+        colorFilter = if (night) moonlit else null, filterQuality = FilterQuality.Medium,
     )
-    drawOval(Color(0xFF4B3A35), Offset(foot.x - w * 0.42f, top + h * 0.02f), Size(w * 0.84f, h * 0.1f))
 
     val face = Color.White
     val line = Stroke(u * 0.009f, cap = StrokeCap.Round)

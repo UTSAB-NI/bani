@@ -1,5 +1,5 @@
 <resources>
     <string name="app_name">Bani</string>
     <string name="widget_empty">Open Bani to start a journey</string>
-    <string name="widget_about">What is left today, and your streaks</string>
+    <string name="widget_about">Tick today\'s tasks and see your streaks</string>
 </resources>

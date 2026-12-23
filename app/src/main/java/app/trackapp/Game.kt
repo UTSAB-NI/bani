@@ -33,11 +33,17 @@ fun growth(days: Set<Long>, start: Long, today: Long): Int = days.count { it in 
 
 private val stages = listOf(0 to "Seed", 1 to "Sprout", 5 to "Seedling", 20 to "Sapling", 60 to "Young tree", 150 to "Tree", 300 to "Grand tree")
 
-fun stage(growth: Int): String = stages.last { growth >= it.first }.second
+/** The same milestones as a football career. */
+private val career = listOf("Academy kid", "Youth team", "B team", "First team", "Starter", "Captain", "Legend")
+
+val stageDays = stages.map { it.first }
+fun stageIndex(growth: Int): Int = stages.indexOfLast { growth >= it.first }.coerceAtLeast(0)
+fun stageName(index: Int, theme: Theme = Theme.GARDEN): String = if (theme == Theme.FOOTBALL) career[index] else stages[index].second
+fun stage(growth: Int, theme: Theme = Theme.GARDEN): String = stageName(stageIndex(growth), theme)
 
 /** Leaves still needed for the next stage, with its name, or null at the last stage. */
-fun nextStage(growth: Int): Pair<Int, String>? =
-    stages.firstOrNull { it.first > growth }?.let { it.first - growth to it.second }
+fun nextStage(growth: Int, theme: Theme = Theme.GARDEN): Pair<Int, String>? =
+    stages.indexOfFirst { it.first > growth }.takeIf { it >= 0 }?.let { stages[it].first - growth to stageName(it, theme) }
 
 /** Journey weeks in a row that reached [WEEK_GOAL]. An unfinished current week does not break it. */
 fun weekStreak(days: Set<Long>, start: Long, today: Long): Int {

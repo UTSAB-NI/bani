@@ -31,8 +31,8 @@ object TimeLapse {
     private const val HEIGHT = 1440
     private const val FPS = 30
 
-    suspend fun picture(app: TrackApp, photo: Photo): Bitmap? = SingletonImageLoader.get(app)
-        .execute(ImageRequest.Builder(app).data(app.photos.file(photo)).size(WIDTH, HEIGHT).allowHardware(false).build()).image?.toBitmap()
+    suspend fun picture(app: TrackApp, photo: Photo, width: Int = WIDTH, height: Int = HEIGHT): Bitmap? = SingletonImageLoader.get(app)
+        .execute(ImageRequest.Builder(app).data(app.photos.file(photo)).size(width, height).allowHardware(false).build()).image?.toBitmap()
 
     /** Writes an H.264 video, each photo cropped to fill, with its date. */
     suspend fun export(app: TrackApp, photos: List<Photo>, onProgress: (Float) -> Unit): File = withContext(Dispatchers.IO) {

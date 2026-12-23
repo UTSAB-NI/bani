@@ -15,6 +15,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,9 +30,11 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -56,6 +59,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -66,6 +70,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -74,12 +79,14 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlin.math.abs
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** Swipe between journeys; the last page is an empty pot for a new one. */
@@ -93,6 +100,11 @@ fun GardenScreen(onCamera: (Long, Long) -> Unit, onOpen: (String) -> Unit) {
     LaunchedEffect(trackers.size) { // the pager would otherwise stay on the empty pot after planting
         if (trackers.size > known) pager.animateScrollToPage(trackers.lastIndex)
         known = trackers.size
+    }
+    LaunchedEffect(journeyToOpen, trackers) {
+        val id = journeyToOpen ?: return@LaunchedEffect
+        trackers.indexOfFirst { it.id == id }.takeIf { it >= 0 }?.let { pager.scrollToPage(it) }
+        journeyToOpen = null
     }
     var planting by rememberSaveable { mutableStateOf(false) }
     val hour = rememberMinute() / 60
@@ -111,7 +123,7 @@ fun GardenScreen(onCamera: (Long, Long) -> Unit, onOpen: (String) -> Unit) {
 
 /** The garden's sky ignores the system theme, so status icons must follow the sky while it shows. */
 @Composable
-private fun DarkStatusIcons(dark: Boolean) {
+fun DarkStatusIcons(dark: Boolean) {
     val window = LocalActivity.current?.window ?: return
     LifecycleStartEffect(dark) {
         val bars = WindowCompat.getInsetsController(window, window.decorView)
@@ -134,6 +146,7 @@ private fun JourneyPage(
     val journey = loaded ?: return
     if (journey.tracker.kind == Kind.EXERCISE) return GymPage(journey, visible, onCamera, onOpen)
     val tracker = journey.tracker
+    val football = tracker.theme == Theme.FOOTBALL
     val photos = journey.photos
     val days = journey.leafDays
     val angles = remember(journey) { journey.angles.filter { it.active } }
@@ -144,6 +157,7 @@ private fun JourneyPage(
     }
     val nextUp = angles.firstOrNull { it.id !in doneToday }
     val elapsed = today - tracker.startDay
+    val minute = rememberMinute()
     val doneMasks = remember(journey, today) { journey.entries.filter { it.day == today }.associate { it.itemId to it.value.toInt() } }
     val dueBy = remember(journey, today) {
         journey.items.filter { it.active && it.kind == ItemKind.CHECK }
@@ -151,9 +165,24 @@ private fun JourneyPage(
     }
     val mustToday = dueBy[Due.YES].orEmpty()
     val dueToday = remember(dueBy) { mustToday + dueBy[Due.OPTIONAL].orEmpty() }
+    // A photo stays optional: one button after the care tasks, gone once the day has any photo. It never counts as due.
+    val tasks = remember(dueToday, angles) {
+        careTasks(dueToday) + angles.take(1).map { CareTask(Item(PHOTOS, tracker.id, "Photo", ItemKind.CHECK, care = Care.PHOTO), 0) }
+    }
     val careDays = remember(journey, today) { careDays(journey.items, journey.entries, today) }
     val streak = remember(careDays) { careStreak(careDays) }
+    if (visible()) CourseNotice(journey.items, today)
     var streakOpen by rememberSaveable { mutableStateOf(false) }
+    val first = remember(journey, today) { journey.firstMatch(today) }
+    val wins = remember(journey, today) { if (football) journey.matchWins(today) else emptySet() }
+    val seasons = remember(wins, first, today) { if (football) seasons(first, wins, today) else emptyList() }
+    LaunchedEffect(seasons) { // kept once the day is over, so an undo today still counts
+        val old = tracker.trophies.trophyKeys()
+        val all = old + trophyKeys(seasons, before = today)
+        if (all != old) dao.setTrophies(tracker.id, all.joinToString(","))
+    }
+    fun cupToday(wins: Set<Long>) = seasons(first, wins, today).last().runs.lastOrNull { it.wonOn == today }?.cup
+    var play by remember { mutableStateOf<Play?>(null) }
     var show by remember { mutableStateOf<CareShow?>(null) }
     val showing = remember { Animatable(1f) }
     LaunchedEffect(show) {
@@ -174,12 +203,25 @@ private fun JourneyPage(
         val after = careStreak(careDays(journey.items, entries, today))
         val reached = after.current
         val friend = Friend.entries.firstOrNull { it.days in streak.best + 1..after.best }
+        val cup = if (football && finale) cupToday(journey.matchWins(today, entries)).takeIf { today !in wins } else null
+        val goals = (doneMasks + (task.item.id to mask)).values.sumOf { it.countOneBits() }
+        if (football) play = when {
+            !finale -> Play(listOf(Act.KNEE, Act.EAR, Act.CORNER)[goals % 3])
+            cup != null -> Play(Act.TROPHY, cup = cup)
+            reached > streak.current && reached in shirtDays -> Play(Act.SHIRT)
+            today in days -> Play(Act.WINGERS)
+            else -> Play(Act.SKY)
+        }
+        val goal = if (football) "Goal! " else ""
         show = CareShow(
             task, finale,
             when {
+                football && cup != null -> "You won the ${cup.label}!"
+                football && finale && friend != null -> "${friend.squadName} joined the squad!"
+                football && finale -> "Match won, $goals to 0!" // the streak shows in the corner
                 !finale && task.item.weekly > 0 ->
-                    "${task.item.name} done. ${weekCount(today, entries.tickedDays(task.item.id))} of ${task.item.weekly} this week."
-                !finale -> "${task.item.name} done."
+                    "$goal${task.item.name} done. ${weekCount(today, entries.tickedDays(task.item.id))} of ${task.item.weekly} this week."
+                !finale -> "$goal${task.item.name} done."
                 friend != null -> "The ${friend.label.lowercase()} moved in! $reached-day care streak."
                 reached > maxOf(1, streak.current) -> "All care done! $reached-day streak."
                 else -> "All care done for today!"
@@ -190,16 +232,51 @@ private fun JourneyPage(
         context.app.scope.launch { dao.setDone(task.item.id, today, task.slot, true) }
     }
 
+    fun undo() {
+        val undone = show ?: return
+        show = null
+        context.app.scope.launch { dao.setDone(undone.task.item.id, today, undone.task.slot, false) }
+    }
+
     // Remembering what was last seen lets the new leaf unfold after the camera closes.
     var seen by rememberSaveable(tracker.id) { mutableIntStateOf(leaves) }
     val grown = remember(tracker.id) { Animatable(seen.toFloat()) }
     var news by remember { mutableStateOf<String?>(null) }
+    var upgrade by rememberSaveable(tracker.id) { mutableStateOf<Int?>(null) }
     LaunchedEffect(leaves) {
         if (today in days) Reminders.dismissPhoto(context, tracker.id)
         val before = seen
         seen = leaves
         if (leaves <= before) { grown.snapTo(leaves.toFloat()); return@LaunchedEffect }
         delay(350) // let the screen settle so the leaf is not missed
+        if (football) {
+            if (stageIndex(leaves) > stageIndex(before)) {
+                upgrade = stageIndex(leaves)
+                snapshotFlow { upgrade }.first { it == null } // the celebration waits behind it
+            }
+            haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+            grown.snapTo(leaves.toFloat())
+            val cup = if (mustToday.isEmpty()) cupToday(wins) else null
+            val duo = careDays.lastOrNull() == CareDay.KEPT
+            play = when {
+                cup != null -> Play(Act.TROPHY, cup = cup)
+                duo -> Play(Act.WINGERS)
+                mustToday.isEmpty() -> Play(Act.SKY)
+                else -> Play(Act.KNEE)
+            }
+            news = when {
+                cup != null -> "You won the ${cup.label}!"
+                stageIndex(leaves) != stageIndex(before) -> "${stage(leaves, Theme.FOOTBALL)} now! Stadium grew."
+                duo -> "Photo and care done. What a duo!"
+                mustToday.isEmpty() -> "Match won! ${logged(leaves)}."
+                else -> "Goal! ${logged(leaves)}."
+            }
+            showing.snapTo(0f)
+            showing.animateTo(1f, tween(if (play?.long == true) 4200 else 2600, easing = LinearEasing))
+            delay(1500)
+            news = null
+            return@LaunchedEffect
+        }
         news = if (stage(leaves) != stage(before)) "I'm a ${stage(leaves).lowercase()} now!"
         else if (leaves == before + 1) "A new leaf! That makes $leaves." else "${leaves - before} new leaves!"
         haptics.performHapticFeedback(HapticFeedbackType.Confirm)
@@ -210,71 +287,89 @@ private fun JourneyPage(
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer)) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            GardenScene(
+            if (football) FootballScene(
+                stageIndex(leaves), streak.current, streak.best, sky, play, { showing.value },
+                asleep = seasons.last().runs.firstOrNull { it.wonOn == today - 1 }?.cup
+                    ?.takeIf { !sky.night && minute < 11 * 60 && doneMasks.isEmpty() && today !in days && show == null },
+                visible, Modifier.fillMaxSize().semantics { contentDescription = "${stage(leaves, Theme.FOOTBALL)} in a stadium, ${logged(leaves)}" },
+            ) else GardenScene(
                 { grown.value }, sky, happy = news != null || show != null || (nextUp == null && today in days), ground = 0.9f,
                 visible = visible,
                 hop = { if (show == null) 0f else potHop(showing.value) },
                 modifier = Modifier.fillMaxSize().semantics { contentDescription = "${stage(leaves)} with $leaves ${if (leaves == 1) "leaf" else "leaves"}" },
             )
-            FriendsLayer(streak.best, visible, Modifier.fillMaxSize())
-            show?.let { CareScene(it, { showing.value }, Modifier.fillMaxSize()) }
+            if (!football) FriendsLayer(streak.best, visible, Modifier.fillMaxSize())
+            if (!football) show?.let { CareScene(it, { showing.value }, Modifier.fillMaxSize()) }
             CareTasks(
-                dueToday, openTasks(dueToday, doneMasks, rememberMinute()), ::complete,
+                tasks,
+                isOpen = { if (it.item.id == PHOTOS) doneToday.isEmpty() else it.isOpen(doneMasks) },
+                onDone = { task -> if (task.item.id == PHOTOS) nextUp?.let { onCamera(tracker.id, it.id) } else complete(task) },
                 week = { if (it.weekly == 0) null else "${weekCount(today, journey.entries.tickedDays(it.id))} of ${it.weekly}" },
                 urgent = { it.weekly > 0 && it in mustToday },
-                Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 12.dp),
+                Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 12.dp), stadium = football,
             )
+            val titleColor = if (football) Color.White else sky.text
             Column(Modifier.statusBarsPadding().padding(horizontal = 24.dp, vertical = 12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                        Text(tracker.name, Modifier.weight(1f, fill = false), color = sky.text, style = MaterialTheme.typography.headlineLarge)
+                        Text(tracker.name, Modifier.weight(1f, fill = false), color = titleColor, style = MaterialTheme.typography.headlineLarge)
                         IconButton({ onOpen("edit/${tracker.id}") }) {
-                            Icon(painterResource(R.drawable.ic_edit), "Edit journey", Modifier.size(20.dp), tint = sky.text)
+                            Icon(painterResource(R.drawable.ic_edit), "Edit journey", Modifier.size(20.dp), tint = titleColor)
                         }
                     }
-                    if (journey.items.any { it.active && it.kind == ItemKind.CHECK }) StreakPill(streak.current, "Care streak, ${streak.current} days") { streakOpen = true }
+                    if (journey.items.any { it.active && it.kind == ItemKind.CHECK }) StreakPill(streak.current, "Care streak, ${streak.current} days", crest = football) { streakOpen = true }
                 }
-                Text(journeyLabel(tracker.startDay, today), color = sky.text, style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(12.dp))
-                val now = show
-                Bubble(
-                    when {
-                        now != null -> now.line
-                        else -> news ?: potLine(
+                if (!football) {
+                    Text(journeyLabel(tracker.startDay, today), color = sky.text, style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(12.dp))
+                    Bubble(
+                        show?.line ?: news ?: visitLine(journey.visits, today, ::timeText) ?: potLine(
                             tracker.kind, elapsed, doneToday.size, angles.size, today in days,
                             backupDue = photos.size >= 10 && remember(journey) { Backup.isDue(context) },
-                        )
-                    },
-                    action = if (now == null) null else "Undo",
-                ) {
-                    show?.let { undone ->
-                        show = null
-                        context.app.scope.launch { dao.setDone(undone.task.item.id, today, undone.task.slot, false) }
-                    }
+                        ),
+                        action = if (show == null) null else "Undo", ::undo,
+                    )
                 }
             }
+        }
+        if (football) {
+            val season = seasons.last()
+            Scoreboard(
+                show?.line ?: news ?: visitLine(journey.visits, today, ::timeText) ?: matchLine(
+                    openDoses(mustToday, doneMasks), angles.size - doneToday.size, today in days, today in wins,
+                    backupDue = photos.size >= 10 && remember(journey) { Backup.isDue(context) },
+                ),
+                "Day ${season.day}", "Season ${season.number}, matchday ${season.day}", if (show == null) null else "Undo", ::undo,
+            )
         }
         Column(
             Modifier.navigationBarsPadding().padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 12.dp),
             Arrangement.spacedBy(16.dp),
         ) {
-            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.Bottom) {
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, if (football) Alignment.CenterVertically else Alignment.Bottom) {
+                if (football) {
+                    NextStadium(stageIndex(leaves))
+                    Spacer(Modifier.width(14.dp))
+                }
                 Column(
-                    Modifier.weight(1f).padding(end = 12.dp).clip(MaterialTheme.shapes.small)
+                    Modifier.weight(1f).padding(end = if (football) 0.dp else 12.dp).clip(MaterialTheme.shapes.small)
                         .clickable(onClickLabel = "Open path", role = Role.Button) { onOpen("path/${tracker.id}") },
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Crossfade(stage(leaves), Modifier.weight(1f, fill = false), label = "stage") { Text(it, style = MaterialTheme.typography.headlineSmall) }
+                        Crossfade(stage(leaves, tracker.theme), Modifier.weight(1f, fill = false), label = "stage") { Text(it, style = MaterialTheme.typography.headlineSmall) }
                         Icon(painterResource(R.drawable.ic_chevron), null, tint = MaterialTheme.colorScheme.primary)
                     }
                     Text(
-                        nextStage(leaves)?.let { (n, name) -> "$n more ${if (n == 1) "leaf" else "leaves"} to ${name.lowercase()}" }
-                            ?: "$leaves leaves",
+                        nextStage(leaves, tracker.theme)?.let { (n, name) ->
+                            if (football) "$n logged ${if (n == 1) "day" else "days"} to $name" else "$n more ${if (n == 1) "leaf" else "leaves"} to ${name.lowercase()}"
+                        } ?: if (football) logged(leaves) else "$leaves leaves",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (football) StageBar(leaves)
                 }
-                WeekDrops(days, tracker.startDay, today)
+                if (!football) WeekDrops(days, tracker.startDay, today)
             }
+            if (football) WeekForm(wins, first, today)
             GameButton(
                 nextUp?.let { "Take ${it.name.lowercase()} photo" }
                     ?: if (angles.isEmpty()) "Log today" else "Take another photo",
@@ -291,7 +386,8 @@ private fun JourneyPage(
             }
         }
     }
-    if (streakOpen) StreakSheet(careDays, today) { streakOpen = false }
+    upgrade?.let { UpgradeMoment(it, streak.current, streak.best, sky) { upgrade = null } }
+    if (streakOpen) StreakSheet(careDays, today, tracker.theme) { streakOpen = false }
 }
 
 /** The pot's speech. A new line pops out of the tail while the old one fades. */
@@ -319,6 +415,43 @@ fun Bubble(text: String, action: String? = null, onAction: () -> Unit = {}) {
                 drawPath(Path().apply { lineTo(size.width, 0f); lineTo(size.width * 0.8f, size.height); close() }, Color.White)
             }
         }
+    }
+}
+
+private fun logged(days: Int) = "$days logged ${if (days == 1) "day" else "days"}"
+
+/** Streaks big enough to hold the shirt up to the crowd. */
+private val shirtDays = setOf(7, 14, 30, 60, 100, 200, 300)
+
+/** This week's results, Monday to Sunday: won, lost or still to play. */
+@Composable
+private fun WeekForm(wins: Set<Long>, first: Long, today: Long) {
+    val week = weekStart(today)..weekStart(today) + 6
+    val count = week.count { it in wins }
+    val label = "$count ${if (count == 1) "win" else "wins"} this week"
+    val open = MaterialTheme.colorScheme.primary
+    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = label }, Arrangement.SpaceBetween, Alignment.CenterVertically) {
+        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            week.forEach { day ->
+                val won = day in wins
+                val lost = !won && day in first..<today
+                Box(
+                    Modifier.size(20.dp).then(
+                        when {
+                            won -> Modifier.background(Color(0xFF2E8B4C), CircleShape)
+                            lost -> Modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape)
+                            else -> Modifier.border(2.dp, if (day == today) Marigold else open.copy(alpha = 0.45f), CircleShape)
+                        },
+                    ),
+                    Alignment.Center,
+                ) {
+                    // Sized to its circle, so it ignores the font setting.
+                    if (won || lost) Text(if (won) "W" else "L", color = if (won) Color.White else quiet, style = MaterialTheme.typography.labelSmall.copy(fontSize = with(LocalDensity.current) { 12.dp.toSp() }))
+                }
+            }
+        }
+        Text(label, Modifier.padding(start = 12.dp), color = quiet, textAlign = TextAlign.End)
     }
 }
 
@@ -371,7 +504,7 @@ private fun EmptyPot(sky: Sky, visible: () -> Boolean, first: Boolean, onRestore
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             GameButton("Plant a journey", onPlant, Modifier.fillMaxWidth())
-            TextButton(onRestore) { Text(if (first) "Restore a backup" else "Backup and restore", color = Color.White) }
+            TextButton(onRestore) { Text(if (first) "Restore a backup" else "Backup and restore", color = sky.text) }
         }
     }
 }
@@ -446,6 +579,8 @@ private fun PlantSheet(taken: List<String>, onClose: () -> Unit) {
                     "You can change everything later with the pencil.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            val trackable = allAngles.isNotEmpty() || items.any { it.kind == ItemKind.NUMBER }
+            if (!trackable) Text("Add at least one angle to start: a daily photo is what makes the plant grow.", color = MaterialTheme.colorScheme.onSurfaceVariant)
             GameButton(
                 if (gym) "Start training" else "Plant it",
                 {
@@ -461,8 +596,7 @@ private fun PlantSheet(taken: List<String>, onClose: () -> Unit) {
                         }
                     }
                 },
-                Modifier.fillMaxWidth(), enabled = name.isNotBlank() && !duplicate && !saving &&
-                    (allAngles.isNotEmpty() || items.any { it.kind == ItemKind.NUMBER }),
+                Modifier.fillMaxWidth(), enabled = name.isNotBlank() && !duplicate && !saving && trackable,
             )
         }
     }

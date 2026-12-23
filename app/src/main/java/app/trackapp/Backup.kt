@@ -1,8 +1,10 @@
 package app.trackapp
 
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteException
 import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -31,10 +33,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import android.database.sqlite.SQLiteException
 import java.io.EOFException
 import java.io.File
 import java.io.IOException
@@ -43,6 +41,9 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipException
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** A backup is one ZIP: the database plus every photo file. */
 object Backup {
@@ -50,13 +51,17 @@ object Backup {
     private fun prefs(context: Context) = context.getSharedPreferences("backup", Context.MODE_PRIVATE)
     private fun ready(context: Context) = File(context.filesDir, "restore-ready")
 
+    // Kept outside the screen, so leaving it neither hides the result nor allows a second run.
+    var busy by mutableStateOf(false)
+    var message by mutableStateOf<String?>(null)
+
     fun lastDay(context: Context): Long? = prefs(context).getLong("day", -1).takeIf { it >= 0 }
     fun isDue(context: Context) = lastDay(context).let { it == null || LocalDate.now().toEpochDay() - it >= 30 }
 
     /** Writes the ZIP, reads it back to prove it is whole, and returns the photo count. */
     suspend fun export(app: TrackApp, uri: Uri): Int = withContext(Dispatchers.IO) {
         try {
-            val photos = File(app.filesDir, "photos").listFiles().orEmpty()
+            var photos = emptyList<File>()
             val resolver = app.contentResolver
             ZipOutputStream((resolver.openOutputStream(uri, "wt") ?: throw IOException("Cannot write there")).buffered()).use { zip ->
                 zip.setLevel(0) // photos are already compressed
@@ -74,6 +79,8 @@ object Backup {
                     if (File(app.getDatabasePath(DB_NAME).path + "-wal").length() > 0) throw IOException("The app is still saving. Try again.")
                     add(DB_NAME, app.getDatabasePath(DB_NAME))
                 }
+                // Listed after the database, so a photo taken during the backup can only be extra, never missing.
+                photos = File(app.filesDir, "photos").listFiles().orEmpty().toList()
                 photos.forEach { add(PHOTOS + it.name, it) }
             }
             val found = ZipInputStream((resolver.openInputStream(uri) ?: throw IOException("Cannot read the file back")).buffered()).use { zip ->
@@ -138,6 +145,8 @@ object Backup {
     }
 
     fun restart(context: Context) {
+        // Their buttons would act on the replaced data.
+        context.getSystemService(NotificationManager::class.java).cancelAll()
         val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)!!
         context.startActivity(Intent.makeRestartActivityTask(launch.component))
         Runtime.getRuntime().exit(0)
@@ -155,17 +164,15 @@ fun backupTarget(name: String, work: File, photoDir: File): File? = when {
 fun BackupScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val app = context.app
-    var busy by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf<String?>(null) }
     var restoring by remember { mutableStateOf<Uri?>(null) }
 
     fun run(label: String, work: suspend () -> String?) {
-        if (busy) return
-        busy = true
-        message = label
+        if (Backup.busy) return
+        Backup.busy = true
+        Backup.message = label
         app.scope.launch {
-            message = try { work() } catch (e: Exception) { "Failed: ${e.message}" }
-            busy = false
+            Backup.message = try { work() } catch (e: Exception) { "Failed: ${e.message}" }
+            Backup.busy = false
         }
     }
     val create = rememberLauncherForActivityResult(CreateDocument("application/zip")) { uri ->
@@ -183,13 +190,13 @@ fun BackupScreen(onBack: () -> Unit) {
                 Backup.lastDay(context)?.let { "Last backup: ${dayText(it)}" } ?: "No backup yet",
                 style = MaterialTheme.typography.titleLarge,
             )
-            GameButton("Back up now", { create.launch("bani-${LocalDate.now()}.zip") }, Modifier.fillMaxWidth(), enabled = !busy)
+            GameButton("Back up now", { create.launch("bani-${LocalDate.now()}.zip") }, Modifier.fillMaxWidth(), enabled = !Backup.busy)
             Text(
                 "Choose where to save one ZIP file with every journey. It is not encrypted: anyone who opens it can see your photos.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            OutlinedButton({ open.launch(arrayOf("application/zip", "application/octet-stream")) }, enabled = !busy) { Text("Restore a backup") }
-            message?.let { Text(it, style = MaterialTheme.typography.titleMedium) }
+            OutlinedButton({ open.launch(arrayOf("application/zip", "application/octet-stream")) }, enabled = !Backup.busy) { Text("Restore a backup") }
+            Backup.message?.let { Text(it, style = MaterialTheme.typography.titleMedium) }
         }
     }
     restoring?.let { uri ->

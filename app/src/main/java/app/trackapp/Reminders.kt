@@ -28,7 +28,16 @@ private const val EXTRA_DAY = "day"
 private const val CARE_TAG = "care"
 private const val ACTION_DUE = "app.trackapp.DUE"
 private const val ACTION_DONE = "app.trackapp.DONE"
+private const val ACTION_REDRAW = "app.trackapp.REDRAW"
+private const val ACTION_TICK = "app.trackapp.TICK"
+private const val ACTION_UNTICK = "app.trackapp.UNTICK"
+private const val VISIT_TAG = "visit"
+private const val ACTION_VISIT = "app.trackapp.VISIT"
 private const val ACTION_SKIP = "app.trackapp.SKIP"
+
+/** When the widget next looks different by itself: at midnight, or when [skyAt] changes. */
+fun nextRedraw(now: LocalDateTime): LocalDateTime =
+    listOf(5, 8, 17, 19, 24).map { now.toLocalDate().atStartOfDay().plusHours(it.toLong()) }.first { it > now }
 
 /** The next moment the clock shows [minutes] after midnight. */
 fun nextReminder(now: LocalDateTime, minutes: Int): LocalDateTime {
@@ -50,6 +59,17 @@ object Reminders {
         if (Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms())
             alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, millis, intent)
         else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, millis, intent)
+    }
+
+    /** Redraws the widget for a new day or sky. It never wakes a sleeping phone, but waits until the phone is next in use. */
+    fun scheduleRedraw(context: Context) {
+        val alarms = context.getSystemService(AlarmManager::class.java)
+        val millis = nextRedraw(LocalDateTime.now()).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val redraw = PendingIntent.getBroadcast(
+            context, 0, Intent(context, ReminderReceiver::class.java).setAction(ACTION_REDRAW), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        if (Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms()) alarms.setExact(AlarmManager.RTC, millis, redraw)
+        else alarms.setWindow(AlarmManager.RTC, millis, 10 * 60_000L, redraw)
     }
 
     // A skip holds the day it was made for, so it ends by itself at midnight.
@@ -84,8 +104,7 @@ object Reminders {
             // An optional day of a weekly goal gets one gentle reminder, without repeats.
             val open = due == Due.YES && mask and (1 shl slot) == 0 && !isSkipped(app, doseKey(item, slot))
             val at = (if (open) nextNudge(now, minutes, item.repeatEvery, nudgeEnd(times, slot)) else null)
-                // Weekly goals ring daily and decide then, because it depends on the ticks until that day.
-                ?: nextDose(now, minutes, if (item.weekly > 0) EVERY_DAY else item.days)
+                ?: item.nextDose(now, minutes)
             if (at != null) setAlarm(app, at, doseIntent(app, item.id, slot, ACTION_DUE))
         }
     }
@@ -96,6 +115,10 @@ object Reminders {
             .putExtra(EXTRA_DAY, LocalDate.now().toEpochDay()),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
+
+    /** A tap on a widget button. Its own actions keep it from refreshing the day inside an old notification's Done. */
+    fun widgetTick(context: Context, task: CareTask, done: Boolean) =
+        doseIntent(context, task.item.id, task.slot, if (done) ACTION_TICK else ACTION_UNTICK)
 
     /** Call after an edit. Times not in [before] that have already passed today start on their next day. */
     suspend fun scheduleItem(app: TrackApp, item: Item, before: Item?) {
@@ -125,7 +148,7 @@ object Reminders {
     private fun millisUntil(end: Int) =
         Duration.between(LocalDateTime.now(), LocalDate.now().atStartOfDay().plusMinutes(end.toLong())).toMillis().coerceAtLeast(1)
 
-    fun notifyDose(context: Context, item: Item, slot: Int, week: String) = show(context, CARE_TAG, item.id.toInt(), "Care") {
+    fun notifyDose(context: Context, item: Item, slot: Int, week: String) = show(context, CARE_TAG, item.id.toInt(), "Care", item.trackerId) {
         setContentTitle(if (again(item.timeList()[slot], item.repeatEvery)) "Still to do: ${item.name}" else item.name)
             .setContentText(listOf(week, item.hint).filter { it.isNotEmpty() }.joinToString(". ").ifEmpty { "It's time." })
             .setTimeoutAfter(millisUntil(nudgeEnd(item.timeList(), slot)))
@@ -140,19 +163,49 @@ object Reminders {
     fun cancel(context: Context, id: Long) =
         context.getSystemService(AlarmManager::class.java).cancel(intent(context, id))
 
+    private fun visitIntent(context: Context, id: Long, before: Int) = PendingIntent.getBroadcast(
+        context, 0, Intent(context, ReminderReceiver::class.java).setAction(ACTION_VISIT).setData("trackapp:$id/$before".toUri()),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
+    /** An appointment rings at 18:00 the day before and at 8:00 on its day. */
+    fun scheduleVisit(context: Context, visit: Visit) {
+        for (before in 0..1) {
+            val at = LocalDate.ofEpochDay(visit.day - before).atTime(if (before == 1) 18 else 8, 0)
+            if (at > LocalDateTime.now()) setAlarm(context, at, visitIntent(context, visit.id, before))
+            else context.getSystemService(AlarmManager::class.java).cancel(visitIntent(context, visit.id, before))
+        }
+    }
+
+    fun cancelVisit(context: Context, id: Long) {
+        for (before in 0..1) context.getSystemService(AlarmManager::class.java).cancel(visitIntent(context, id, before))
+        context.getSystemService(NotificationManager::class.java).cancel(VISIT_TAG, id.toInt())
+    }
+
+    fun notifyVisit(context: Context, visit: Visit, today: Long) = show(context, VISIT_TAG, visit.id.toInt(), "Care", visit.trackerId) {
+        val day = if (visit.day == today) "today" else "tomorrow"
+        setContentTitle("${visit.title} $day").setContentText(visit.minute?.let { "At ${timeText(it)}." } ?: "Appointment")
+            .setTimeoutAfter(millisUntil(24 * 60))
+            .setPublicVersion(NotificationCompat.Builder(context, "Care").setSmallIcon(R.drawable.ic_notification).setContentTitle("Appointment $day").build())
+    }
+
     suspend fun scheduleAll(app: TrackApp) {
         app.dao.trackers().first().forEach { t -> t.remindAt?.let { schedule(app, t.id, it, t.remindEvery) } }
         app.dao.timedItems().forEach { scheduleDoses(app, it) }
+        app.dao.visitsFrom(LocalDate.now().toEpochDay()).forEach { scheduleVisit(app, it) }
     }
 
     /** The text names no journey, because it can show on a locked screen. */
-    fun notify(context: Context, id: Long, minutes: Int, every: Int) = show(context, null, id.toInt(), CHANNEL) {
-        setContentTitle(if (again(minutes, every)) "Your plant is still waiting" else "Your plant is ready").setContentText("Time for today's leaf.")
+    fun notify(context: Context, id: Long, minutes: Int, every: Int, theme: Theme) = show(context, null, id.toInt(), CHANNEL, id) {
+        val late = again(minutes, every)
+        if (theme == Theme.FOOTBALL) setContentTitle(if (late) "The match isn't over" else "Kick-off time").setContentText("Time for today's photo.")
+        else setContentTitle(if (late) "Your plant is still waiting" else "Your plant is ready").setContentText("Time for today's leaf.")
+        this
             .setTimeoutAfter(millisUntil(24 * 60))
             .addAction(0, "Skip today", intent(context, id, ACTION_SKIP))
     }
 
-    private fun show(context: Context, tag: String?, id: Int, channel: String, fill: NotificationCompat.Builder.() -> Unit) {
+    private fun show(context: Context, tag: String?, id: Int, channel: String, trackerId: Long, fill: NotificationCompat.Builder.() -> Unit) {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, POST_NOTIFICATIONS) != PERMISSION_GRANTED) return
         val manager = context.getSystemService(NotificationManager::class.java)
@@ -160,13 +213,10 @@ object Reminders {
             if (channel == CHANNEL) NotificationChannel(channel, "Daily photo reminder", NotificationManager.IMPORTANCE_DEFAULT)
             else NotificationChannel(channel, "Care tasks", NotificationManager.IMPORTANCE_HIGH)
         )
-        val open = PendingIntent.getActivity(
-            context, 0, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE,
-        )
         manager.notify(
             tag, id,
             NotificationCompat.Builder(context, channel).setSmallIcon(R.drawable.ic_notification)
-                .setContentIntent(open).setAutoCancel(true).apply(fill).build(),
+                .setContentIntent(openApp(context, trackerId)).setAutoCancel(true).apply(fill).build(),
         )
     }
 }
@@ -182,9 +232,11 @@ class ReminderReceiver : BroadcastReceiver() {
                 val today = LocalDate.now().toEpochDay()
                 if (id >= 0) onPhoto(app, intent, id, today)
                 intent.data?.schemeSpecificPart?.split('/')?.let { (item, slot) ->
-                    onDose(app, intent, item.toLong(), slot.toInt(), today)
+                    if (intent.action == ACTION_VISIT) app.dao.visit(item.toLong())?.let { if (it.day == today + slot.toInt()) Reminders.notifyVisit(app, it, today) }
+                    else onDose(app, intent, item.toLong(), slot.toInt(), today)
                 }
                 Reminders.scheduleAll(app)
+                Widget.refresh(app)
             } finally {
                 pending.finish()
             }
@@ -198,11 +250,19 @@ class ReminderReceiver : BroadcastReceiver() {
         if (intent.action == ACTION_SKIP) {
             Reminders.skip(app, key, intent.getLongExtra(EXTRA_DAY, today))
             Reminders.dismissPhoto(app, id)
-        } else if (today !in app.dao.leafDays(id).first() && !Reminders.isSkipped(app, key)) Reminders.notify(app, id, minutes, tracker.remindEvery)
+        } else if (today !in app.dao.leafDays(id).first() && !Reminders.isSkipped(app, key)) Reminders.notify(app, id, minutes, tracker.remindEvery, tracker.theme)
     }
 
     private suspend fun onDose(app: TrackApp, intent: Intent, itemId: Long, slot: Int, today: Long) {
         val action = intent.action
+        if (action == ACTION_TICK || action == ACTION_UNTICK) {
+            // A widget still showing yesterday changes nothing, and is redrawn for today.
+            if (intent.getLongExtra(EXTRA_DAY, -1) == today && Widget.confirmed(app, itemId, slot)) {
+                app.dao.setDone(itemId, today, slot, action == ACTION_TICK)
+                if (action == ACTION_TICK) Reminders.dismiss(app, itemId)
+            }
+            return
+        }
         if (action == ACTION_DONE) {
             // Yesterday's notification must never tick a dose that has not been taken today.
             if (intent.getLongExtra(EXTRA_DAY, today) == today) app.dao.setDone(itemId, today, slot, true)

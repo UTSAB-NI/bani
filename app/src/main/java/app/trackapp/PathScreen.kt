@@ -40,12 +40,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 
 @Composable
-fun PathScreen(trackerId: Long, onBack: () -> Unit) {
+fun PathScreen(trackerId: Long, onBack: () -> Unit, onPreview: () -> Unit) {
     val app = LocalContext.current.app
     val journey by app.journey(trackerId).collectAsStateWithLifecycle()
     val today = rememberToday()
     val gym = journey?.takeIf { it.tracker.kind == Kind.EXERCISE }
     if (gym != null) return GymPathScreen(gym, today, onBack)
+    journey?.takeIf { it.tracker.theme == Theme.FOOTBALL }?.let { return SeasonScreen(it, today, onBack, onPreview) }
 
     Scaffold(topBar = {
         TopAppBar(title = { Text("Your path") }, navigationIcon = { BackButton(onBack) })

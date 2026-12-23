@@ -13,6 +13,7 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -26,6 +27,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePicker
@@ -41,7 +43,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -55,21 +56,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import java.io.File
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private val dateFormat = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
@@ -79,11 +83,7 @@ fun dayText(day: Long): String = LocalDate.ofEpochDay(day).format(dateFormat)
 @Composable
 fun rememberToday(): Long {
     var today by remember { mutableLongStateOf(LocalDate.now().toEpochDay()) }
-    LifecycleResumeEffect(Unit) {
-        today = LocalDate.now().toEpochDay()
-        onPauseOrDispose {}
-    }
-    LaunchedEffect(Unit) { while (true) { delay(20_000); today = LocalDate.now().toEpochDay() } }
+    WhileShown { today = LocalDate.now().toEpochDay() }
     return today
 }
 
@@ -91,17 +91,50 @@ fun rememberToday(): Long {
 fun BackButton(onBack: () -> Unit) =
     IconButton(onBack) { Icon(painterResource(R.drawable.ic_back), contentDescription = "Back") }
 
+private val shortDate = DateTimeFormatter.ofPattern("MMM d")
+private val labelShade = Brush.verticalGradient(listOf(Color.Transparent, Color(0xB8071426)))
+
+/** White text on a soft shadow at the bottom of a photo. */
+@Composable
+private fun BoxScope.PhotoLabel(title: String, line: String) = Column(
+    Modifier.align(Alignment.BottomStart).fillMaxWidth().background(labelShade).padding(start = 8.dp, end = 8.dp, top = 22.dp, bottom = 6.dp).clearAndSetSemantics {},
+) {
+    Text(title, color = Color.White, style = MaterialTheme.typography.labelMedium)
+    if (line.isNotEmpty()) Text(line, color = Color.White, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+}
+
+/** The first and the newest photo of one angle. */
+@Composable
+private fun ThenAndNow(app: TrackApp, first: Photo, last: Photo, angle: String, modifier: Modifier, onCompare: () -> Unit) = Panel(modifier) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Then and now", style = MaterialTheme.typography.titleLarge)
+            Text("$angle, ${last.day - first.day} ${if (last.day - first.day == 1L) "day" else "days"} apart", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        TextButton(onCompare) { Text("Compare") }
+    }
+    Row(Modifier.clickable(onClickLabel = "Compare", onClick = onCompare), Arrangement.spacedBy(8.dp)) {
+        listOf(first to "First", last to "Latest").forEach { (photo, title) ->
+            Box(Modifier.weight(1f).aspectRatio(3f / 4f).clip(RoundedCornerShape(16.dp))) {
+                AsyncImage(app.photos.file(photo), "$title, ${dayText(photo.day)}", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                PhotoLabel(title, dayText(photo.day))
+            }
+        }
+    }
+}
+
 private const val DAY_MS = 86_400_000L
 
-/** Material's date picker works in UTC midnights, which map directly to epoch days. */
+/** Offers days up to today, or from today on if [future]. Material's date picker works in UTC midnights, which map directly to epoch days. */
 @Composable
-fun DayDialog(day: Long, onPick: (Long) -> Unit, onClose: () -> Unit) {
+fun DayDialog(day: Long, onPick: (Long) -> Unit, onClose: () -> Unit, future: Boolean = false) {
     val today = LocalDate.now()
     val state = rememberDatePickerState(
         initialSelectedDateMillis = day * DAY_MS,
         selectableDates = object : SelectableDates {
-            override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis / DAY_MS <= today.toEpochDay()
-            override fun isSelectableYear(year: Int) = year <= today.year
+            override fun isSelectableDate(utcTimeMillis: Long) =
+                (utcTimeMillis / DAY_MS).let { if (future) it >= today.toEpochDay() else it <= today.toEpochDay() }
+            override fun isSelectableYear(year: Int) = if (future) year >= today.year else year <= today.year
         },
     )
     DatePickerDialog(
@@ -134,7 +167,7 @@ fun AlbumScreen(trackerId: Long, onBack: () -> Unit, onPhoto: (Long) -> Unit, on
         val angleId = importAngle
         if (uris.isNotEmpty() && angleId != null) scope.launch {
             val failed = app.photos.import(uris, angleId)
-            val message = "Imported ${uris.size - failed}" + (if (failed > 0) ", $failed failed" else "") + (if (tracker.kind == Kind.EXERCISE) ". Only photos taken today count for this week." else ". Only photos taken today grow a leaf.")
+            val message = "Imported ${uris.size - failed}" + (if (failed > 0) ", $failed failed" else "") + (if (tracker.kind == Kind.EXERCISE) ". Only photos taken today count for this week." else if (tracker.theme == Theme.FOOTBALL) ". Only photos taken today count as a logged day." else ". Only photos taken today grow a leaf.")
             Toast.makeText(context, message, Toast.LENGTH_LONG).show()
         }
     }
@@ -143,7 +176,7 @@ fun AlbumScreen(trackerId: Long, onBack: () -> Unit, onPhoto: (Long) -> Unit, on
         picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
     }
 
-    val byDay = remember(journey, filter) { photos.filter { filter == null || it.angleId == filter }.groupBy { it.day } }
+    val byMonth = remember(journey, filter) { photos.filter { filter == null || it.angleId == filter }.groupBy { YearMonth.from(LocalDate.ofEpochDay(it.day)) } }
     val angleNames = remember(journey) { angles.associate { it.id to it.name } }
 
     Scaffold(
@@ -172,30 +205,29 @@ fun AlbumScreen(trackerId: Long, onBack: () -> Unit, onPhoto: (Long) -> Unit, on
                         .forEach { FilterChip(filter == it.id, { filter = it.id }, { Text(it.name) }) }
                 }
             }
-            if (byDay.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+            if (byMonth.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                 Text(if (tracker.kind == Kind.EXERCISE) "No photos yet. Use the same spot, light and pose each time." else "No photos yet. Use the same spot and light each time, with dry hair and the same parting.")
             }
-            byDay.forEach { (day, dayPhotos) ->
-                item(key = "day$day", span = { GridItemSpan(maxLineSpan) }) {
+            val pair = photos.filter { it.angleId == (filter ?: photos.firstOrNull()?.angleId) }.let { all -> all.lastOrNull()?.let { it to all.first() } }
+            if (pair != null && pair.first.day < pair.second.day) item(key = "pair", span = { GridItemSpan(maxLineSpan) }) {
+                ThenAndNow(app, pair.first, pair.second, angleNames[pair.first.angleId].orEmpty(), Modifier.animateItem().padding(top = 8.dp), onCompare)
+            }
+            byMonth.forEach { (month, monthPhotos) ->
+                item(key = "month$month", span = { GridItemSpan(maxLineSpan) }) {
                     Text(
-                        "${journeyLabel(tracker.startDay, day)}, ${dayText(day)}",
-                        Modifier.animateItem().padding(top = 12.dp),
-                        style = MaterialTheme.typography.titleMedium,
+                        month.format(DateTimeFormatter.ofPattern("MMMM yyyy")),
+                        Modifier.animateItem().padding(top = 16.dp, bottom = 2.dp),
+                        style = MaterialTheme.typography.titleLarge,
                     )
                 }
-                items(dayPhotos, key = { it.id }) { photo ->
+                items(monthPhotos, key = { it.id }) { photo ->
                     val name = angleNames[photo.angleId].orEmpty()
                     Box(Modifier.animateItem().aspectRatio(3f / 4f).clip(MaterialTheme.shapes.small).clickable { onPhoto(photo.id) }) {
                         AsyncImage(
-                            app.photos.file(photo), "$name, ${dayText(day)}",
+                            app.photos.file(photo), "$name, ${dayText(photo.day)}",
                             Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
                         )
-                        Text(
-                            name,
-                            Modifier.align(Alignment.BottomStart).fillMaxWidth()
-                                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.8f)).padding(4.dp),
-                            style = MaterialTheme.typography.labelSmall,
-                        )
+                        PhotoLabel(photo.day.let { LocalDate.ofEpochDay(it).format(shortDate) }, name)
                     }
                 }
             }

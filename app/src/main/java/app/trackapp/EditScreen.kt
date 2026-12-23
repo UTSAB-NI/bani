@@ -1,7 +1,10 @@
 package app.trackapp
 
 import android.Manifest.permission.POST_NOTIFICATIONS
+import android.app.NotificationManager
+import android.content.Intent
 import android.os.Build
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
@@ -19,6 +22,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -31,6 +35,7 @@ import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -38,6 +43,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.time.LocalDate
 import java.time.LocalTime
@@ -46,7 +52,7 @@ import java.time.format.FormatStyle
 import kotlinx.coroutines.launch
 
 /** An angle or log item, reduced to what the editor needs. */
-private class Named(val id: Long, val name: String, val active: Boolean)
+private class Named(val id: Long, val name: String, val active: Boolean, val note: String = "")
 
 @Composable
 fun EditScreen(trackerId: Long, onBack: () -> Unit, onBackup: () -> Unit) {
@@ -60,6 +66,7 @@ fun EditScreen(trackerId: Long, onBack: () -> Unit, onBackup: () -> Unit) {
     var deleting by rememberSaveable { mutableStateOf(false) }
     var editingItem by rememberSaveable { mutableStateOf<Long?>(null) }
     fun save(block: suspend () -> Unit) { app.scope.launch { block() } }
+    fun today() = LocalDate.now().toEpochDay()
 
     val askNotify = rememberLauncherForActivityResult(RequestPermission()) { ok ->
         if (!ok) Toast.makeText(context, "Allow notifications in Android settings to get the reminder", Toast.LENGTH_LONG).show()
@@ -73,12 +80,14 @@ fun EditScreen(trackerId: Long, onBack: () -> Unit, onBackup: () -> Unit) {
         val photos = j.photos
         Column(
             Modifier.fillMaxSize().padding(inner).imePadding().verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp).padding(bottom = 32.dp),
-            Arrangement.spacedBy(12.dp),
+                .padding(horizontal = 16.dp).padding(top = 4.dp, bottom = 32.dp),
+            Arrangement.spacedBy(16.dp),
         ) {
+            if (t.remindAt != null || items.any { it.active && it.times.isNotEmpty() && !it.isFinished(today()) }) NotificationsOff()
             var name by rememberSaveable { mutableStateOf(t.name) }
             val trackers by app.trackers.collectAsStateWithLifecycle()
             fun taken(text: String) = trackers.orEmpty().any { it.id != t.id && it.name.equals(text.trim(), ignoreCase = true) }
+            Panel {
             OutlinedTextField(
                 name,
                 { new -> name = new; if (new.isNotBlank() && !taken(new)) save { dao.renameTracker(t.id, new.trim()) } },
@@ -87,9 +96,17 @@ fun EditScreen(trackerId: Long, onBack: () -> Unit, onBackup: () -> Unit) {
                 keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
             )
             OutlinedButton({ pickingDate = true }) { Text("Started ${dayText(t.startDay)}") }
+            }
 
             val gym = t.kind == Kind.EXERCISE
-            if (t.kind == Kind.WEIGHT) {
+            if (!gym) Panel {
+                Text("Look", style = MaterialTheme.typography.titleLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Theme.entries.forEach { theme -> FilterChip(t.theme == theme, { save { dao.setTheme(t.id, theme) } }, { Text(theme.label) }) }
+                }
+                Text("Both looks share the same progress, so you can switch at any time.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (t.kind == Kind.WEIGHT) Panel {
                 Text("This journey can move to the new gym", style = MaterialTheme.typography.titleLarge)
                 Text(
                     "A character that gets fitter replaces the plant. Photos, numbers and notes stay. The daily photo reminder is " +
@@ -98,7 +115,7 @@ fun EditScreen(trackerId: Long, onBack: () -> Unit, onBackup: () -> Unit) {
                 )
                 OutlinedButton({ save { Reminders.cancel(context, t.id); Reminders.dismissPhoto(context, t.id); dao.moveToGym(t.id) } }) { Text("Move to the gym") }
             }
-            if (gym) {
+            if (gym) Panel {
                 var target by rememberSaveable { mutableStateOf(t.target?.let(::numberText).orEmpty()) }
                 Text("Your goal", style = MaterialTheme.typography.titleLarge)
                 GoalPicker(
@@ -113,21 +130,29 @@ fun EditScreen(trackerId: Long, onBack: () -> Unit, onBackup: () -> Unit) {
                 }
             }
 
-            Section(
+            Panel { Section(
                 "Photo angles", "Add an angle", angles.map { Named(it.id, it.name, it.active) },
                 add = { save { dao.addAngle(Angle(trackerId = t.id, name = it)) } },
                 rename = { id, new -> save { dao.renameAngle(id, new) } },
                 remove = { save { dao.removeAngle(it) } },
                 restore = { save { dao.setAngleActive(it, true) } },
-            )
+            ) }
             val care = items.filter { it.kind == ItemKind.CHECK && it.care != Care.WORKOUT }
+            val (finished, current) = care.partition { it.active && it.isFinished(today()) }
+            Panel {
             Section(
-                "Care tasks", if (gym) "Add a habit, such as Drink water" else "Add a medicine or habit", care.map { Named(it.id, it.name, it.active) },
+                "Care tasks", if (gym) "Add a habit, such as Drink water" else "Add a medicine or habit", current.map { Named(it.id, it.name, it.active, it.endsOn?.let { end -> ", ends ${dayText(end)}" }.orEmpty()) },
                 add = { save { editingItem = dao.addItem(Item(trackerId = t.id, name = it, kind = ItemKind.CHECK)) } },
                 rename = { _, _ -> }, remove = {},
-                restore = { save { dao.setItemActive(it, true); dao.item(it)?.let { item -> Reminders.scheduleItem(app, item, before = null) } } },
+                restore = { save { dao.restoreItem(it, today()); dao.item(it)?.let { item -> Reminders.scheduleItem(app, item, before = null) } } },
                 onEdit = { editingItem = it },
             )
+            if (finished.isNotEmpty()) {
+                Text("Finished, history kept. Tap to start again.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    finished.forEach { AssistChip({ editingItem = it.id }, { Text(it.name) }) }
+                }
+            }
             val ideas = if (t.kind == Kind.HAIR) hairCare.filter { idea -> care.none { it.name.equals(idea.name, ignoreCase = true) } } else emptyList()
             if (ideas.isNotEmpty()) {
                 Text("Quick add. Set each one as your doctor prescribed.", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -137,15 +162,17 @@ fun EditScreen(trackerId: Long, onBack: () -> Unit, onBackup: () -> Unit) {
                     }
                 }
             }
-            Section(
+            }
+            Panel { Section(
                 "Numbers", "Add a number, such as Weight (kg)",
                 items.filter { it.kind == ItemKind.NUMBER }.map { Named(it.id, it.name, it.active) },
                 add = { save { dao.addItem(Item(trackerId = t.id, name = it, kind = ItemKind.NUMBER)) } },
                 rename = { id, new -> save { dao.renameItem(id, new) } },
-                remove = { save { dao.removeItem(it) } },
-                restore = { save { dao.setItemActive(it, true) } },
-            )
+                remove = { save { dao.removeItem(it, today()) } },
+                restore = { save { dao.restoreItem(it, today()) } },
+            ) }
 
+            if (!gym || t.remindAt != null) Panel {
             if (!gym) Text("Photo reminder", style = MaterialTheme.typography.titleLarge)
             if (!gym) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton({ pickingTime = true }) { Text(t.remindAt?.let { "Daily at ${timeText(it)}" } ?: "Set a daily reminder") }
@@ -158,20 +185,27 @@ fun EditScreen(trackerId: Long, onBack: () -> Unit, onBackup: () -> Unit) {
                 RepeatChips(t.remindEvery) { every -> save { dao.setRemindEvery(t.id, every); Reminders.schedule(app, t.id, at, every) } }
             }
 
+            }
+
+            Panel {
             Text("Safety", style = MaterialTheme.typography.titleLarge)
             LockSwitch()
             OutlinedButton(onBackup) { Text("Backup and restore") }
             TextButton({ deleting = true }) { Text("Delete journey", color = MaterialTheme.colorScheme.error) }
+            }
         }
 
         items.firstOrNull { it.id == editingItem }?.let { item ->
             CareSheet(
                 item,
+                // A course counts from its first dose, but a restarted one from today.
+                started = if (item.isFinished(today()) || item.history.isNotEmpty()) null else j.entries.filter { it.itemId == item.id }.minOfOrNull { it.day },
+                taken = { name -> items.any { it.id != item.id && it.kind == ItemKind.CHECK && it.name.equals(name.trim(), ignoreCase = true) } },
                 onSave = { new ->
-                    save { dao.saveItem(new, LocalDate.now().toEpochDay()); Reminders.scheduleItem(app, new, before = item) }
+                    save { saveCare(app, item, new, today()) }
                     if (new.times.isNotEmpty() && Build.VERSION.SDK_INT >= 33) askNotify.launch(POST_NOTIFICATIONS)
                 },
-                onRemove = { Reminders.cancelItem(context, item.id); save { dao.removeItem(item.id) } },
+                onRemove = { Reminders.cancelItem(context, item.id); save { dao.removeItem(item.id, today()) } },
                 onClose = { editingItem = null },
             )
         }
@@ -201,6 +235,22 @@ fun EditScreen(trackerId: Long, onBack: () -> Unit, onBackup: () -> Unit) {
             },
             dismissButton = { TextButton({ deleting = false }) { Text("Cancel") } },
         )
+    }
+}
+
+/** Without permission every reminder fails silently, so say it where reminders are set. */
+@Composable
+private fun NotificationsOff() {
+    val context = LocalContext.current
+    fun allowed() = context.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
+    var on by remember { mutableStateOf(allowed()) }
+    LifecycleResumeEffect(Unit) { on = allowed(); onPauseOrDispose {} }
+    if (!on) Panel {
+        Text("Reminders cannot ring", style = MaterialTheme.typography.titleLarge)
+        Text("Notifications for Bani are off in Android settings.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        OutlinedButton({
+            context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+        }) { Text("Open settings") }
     }
 }
 
@@ -237,7 +287,7 @@ private fun Section(
 
     Text(title, style = MaterialTheme.typography.titleLarge)
     if (active.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        active.forEach { AssistChip({ onEdit?.invoke(it.id) ?: run { editing = it.id } }, { Text(it.name) }) }
+        active.forEach { AssistChip({ onEdit?.invoke(it.id) ?: run { editing = it.id } }, { Text(it.name + it.note) }) }
     }
     OutlinedTextField(
         typed, { typed = it }, Modifier.fillMaxWidth(), label = { Text(hint) }, singleLine = true,
@@ -254,17 +304,19 @@ private fun Section(
 
     active.firstOrNull { it.id == editing }?.let { row ->
         var name by rememberSaveable(row.id) { mutableStateOf(row.name) }
+        val twin = rows.any { it.id != row.id && it.name.equals(name.trim(), ignoreCase = true) }
         AlertDialog(
             onDismissRequest = { editing = null },
             title = { Text("Edit ${row.name}") },
             text = {
                 OutlinedTextField(
-                    name, { name = it }, label = { Text("Name") }, singleLine = true,
+                    name, { name = it }, label = { Text("Name") }, singleLine = true, isError = twin,
+                    supportingText = if (twin) { { Text("This name is already used") } } else null,
                     keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
                 )
             },
             confirmButton = {
-                TextButton({ rename(row.id, name.trim()); editing = null }, enabled = name.isNotBlank()) { Text("Save") }
+                TextButton({ rename(row.id, name.trim()); editing = null }, enabled = name.isNotBlank() && !twin) { Text("Save") }
             },
             dismissButton = {
                 TextButton({ remove(row.id); editing = null }) { Text("Remove", color = MaterialTheme.colorScheme.error) }

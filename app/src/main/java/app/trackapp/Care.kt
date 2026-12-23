@@ -1,12 +1,16 @@
 package app.trackapp
 
+import java.time.DayOfWeek
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.format.TextStyle
+import java.util.Locale
 
 /** Only the [pickable] ones are offered for care tasks; the rest mark what the gym needs. */
 enum class Care(val label: String, val pickable: Boolean = true) {
-    PILL("Tablet"), DROPS("Drops or spray"), WASH("Wash"), OTHER("Other"),
+    PILL("Tablet"), VITAMIN("Vitamin"), DROPS("Drops or spray"), INJECTION("Injection"), ROLLER("Derma roller"), WASH("Wash"),
+    WATER("Water"), FOOD("Food"), SLEEP("Sleep"), OTHER("Other"),
     WORKOUT("Workout", false), WEIGHT("Weight", false), PHOTO("Photo", false),
 }
 
@@ -16,12 +20,61 @@ const val MAX_TIMES = 6
 /** Starting points only. Times are left for the user, who has the prescription. */
 val hairCare = listOf(
     Item(trackerId = 0, name = "Minoxidil", kind = ItemKind.CHECK, care = Care.DROPS),
-    Item(trackerId = 0, name = "Finasteride", kind = ItemKind.CHECK, care = Care.PILL),
-    Item(trackerId = 0, name = "Vitamin tablet", kind = ItemKind.CHECK, care = Care.PILL, hint = "Empty stomach"),
     Item(trackerId = 0, name = "Shampoo", kind = ItemKind.CHECK, care = Care.WASH, days = 0b0001001, weekly = 2),
 )
 
 fun Item.timeList(): List<Int> = times.split(',').mapNotNull { it.toIntOrNull() }.sorted()
+/** Ends the current schedule: it held until the day before [end]. A second change on one day adds nothing. */
+fun Item.closed(end: Long): String =
+    if (pastSchedules().any { it.first >= end }) history else "$history$end|$days|$weekly|$times|$every|$anchor;"
+
+private fun Item.off() = copy(days = 0, weekly = 0, times = "", every = 0)
+
+/** Records that nothing was due since the last stored schedule until [today]. */
+fun Item.paused(today: Long): String = off().closed(today)
+
+fun Item.isFinished(today: Long) = endsOn != null && today > endsOn
+
+/** The day the current schedule stops counting if it is replaced [today]: earlier when the item had already ended. */
+fun Item.runEnd(today: Long): Long = if (isFinished(today)) endsOn!! + 1 else today
+
+/** The last day of a course of [months] from the first dose. A course that would be over already starts today. */
+fun courseEnd(started: Long?, today: Long, months: Long): Long =
+    LocalDate.ofEpochDay(started ?: today).plusMonths(months).toEpochDay().takeIf { it >= today }
+        ?: LocalDate.ofEpochDay(today).plusMonths(months).toEpochDay()
+
+private fun Item.pastSchedules(): List<Pair<Long, Item>> = history.split(';').filter { it.isNotEmpty() }.map {
+    val part = it.split('|')
+    // Versions before 2.7 stored only the first four parts.
+    part[0].toLong() to copy(
+        days = part[1].toInt(), weekly = part[2].toInt(), times = part[3],
+        every = part.getOrNull(4)?.toInt() ?: 0, anchor = part.getOrNull(5)?.toLong() ?: 0,
+    )
+}
+
+/** The item with the schedule it had on a given day; nothing is due from the day it was removed. */
+fun Item.byDay(): (Long) -> Item {
+    val past = pastSchedules()
+    val now = if (active) this else off()
+    return { day -> past.firstOrNull { day < it.first }?.second ?: now }
+}
+
+/**
+ * Today's ticks after the times changed from [old] to [new]. A tick stays with its own time, or goes to a time
+ * still open, so a dose already taken is not offered again.
+ */
+fun Entry.moved(old: List<Int>, new: List<Int>): Entry {
+    val slots = 0 until maxOf(new.size, 1)
+    val ticked = (0 until MAX_TIMES).filter { value.toInt() and (1 shl it) != 0 }
+    val kept = ticked.associateWith { slot -> old.getOrNull(slot)?.let(new::indexOf) ?: -1 }.filterValues { it >= 0 }
+    val open = slots.filter { it !in kept.values }.sortedBy { new.getOrNull(it) in old } // new times first
+    val moves = kept + ticked.filter { it !in kept }.zip(open)
+    return copy(
+        value = moves.values.fold(0) { mask, slot -> mask or (1 shl slot) }.toDouble(),
+        doneAt = moves.entries.fold("") { text, (from, to) -> withDoneMinute(text, to, doneMinute(doneAt, from)) },
+    )
+}
+
 fun Item.doses(): Int = timeList().size.coerceAtLeast(1)
 fun isDueOn(days: Int, date: LocalDate) = days and (1 shl date.dayOfWeek.value - 1) != 0
 
@@ -34,7 +87,19 @@ fun weekCount(day: Long, ticked: Set<Long>): Int = (weekStart(day)..weekStart(da
 fun List<Entry>.tickedDays(itemId: Long): Set<Long> = filter { it.itemId == itemId }.map { it.day }.toSet()
 
 /** Whether the item is due on [day]. A tick on [day] itself changes nothing, so finished tasks stay in place. */
+const val MONTHLY = -1
+
+private fun isTurn(every: Int, anchor: Long, day: Long): Boolean {
+    if (day < anchor) return false
+    if (every > 0) return (day - anchor) % every == 0L
+    val date = LocalDate.ofEpochDay(day)
+    // The 31st falls on the last day of shorter months.
+    return date.dayOfMonth == minOf(LocalDate.ofEpochDay(anchor).dayOfMonth, date.lengthOfMonth())
+}
+
 fun Item.due(day: Long, ticked: Set<Long>): Due {
+    if (isFinished(day)) return Due.NO
+    if (weekly == 0 && every != 0) return if (isTurn(every, anchor, day)) Due.YES else Due.NO
     if (weekly == 0) return if (isDueOn(days, LocalDate.ofEpochDay(day))) Due.YES else Due.NO
     val monday = weekStart(day)
     val need = weekly - (monday until day).count { it in ticked }
@@ -48,26 +113,51 @@ fun Item.due(day: Long, ticked: Set<Long>): Due {
 }
 fun Item.isComplete(mask: Int): Boolean = (1 shl doses()) - 1 and mask == (1 shl doses()) - 1
 
-class CareTask(val item: Item, val slot: Int)
+fun ordinal(slot: Int) = listOf("1st", "2nd", "3rd").getOrNull(slot) ?: "${slot + 1}th"
 
-private const val EARLY = 180
-
-/**
- * What floats in the garden now. Each item shows only its current time of day, from three hours ahead.
- * A missed earlier time is not offered next to the current one, so the game never suggests a double dose.
- */
-fun openTasks(due: List<Item>, masks: Map<Long, Int>, minute: Int): List<CareTask> = due.mapNotNull { item ->
-    val times = item.timeList()
-    val slot = if (times.isEmpty() || item.weekly > 0) 0 else times.indexOfLast { it - EARLY <= minute }
-    CareTask(item, slot).takeIf { slot >= 0 && (masks[item.id] ?: 0) and (1 shl slot) == 0 }
+data class CareTask(val item: Item, val slot: Int) {
+    /** Minutes after midnight, or null if this task has no set time. A weekly goal is one task, whatever its reminder. */
+    val at: Int? get() = if (item.weekly > 0) null else item.timeList().getOrNull(slot)
+    /** Tells the buttons of a task with several times a day apart. */
+    val turn: String? get() = if (item.weekly > 0 || item.doses() < 2) null else ordinal(slot)
 }
 
-/** The next moment after [now] at [minutes] past midnight on a due weekday, or null if no day is due. */
-fun nextDose(now: LocalDateTime, minutes: Int, days: Int): LocalDateTime? =
-    (0L..7L).map { now.toLocalDate().plusDays(it).atTime(minutes / 60, minutes % 60) }
-        .firstOrNull { it > now && isDueOn(days, it.toLocalDate()) }
+/** Everything to do on a day, one task per dose, earliest first. All of it shows from midnight; times only set reminders. */
+fun careTasks(due: List<Item>): List<CareTask> =
+    due.flatMap { item -> List(if (item.weekly > 0) 1 else item.doses()) { CareTask(item, it) } }.sortedBy { it.at ?: -1 }
+
+/** How many of these items' doses are still to do. */
+fun openDoses(due: List<Item>, masks: Map<Long, Int>) = careTasks(due).count { it.isOpen(masks) }
+
+fun CareTask.isOpen(masks: Map<Long, Int>) = (masks[item.id] ?: 0) and (1 shl slot) == 0
+
+/** The first due day after [today], or null if there is none in the next two months. Not for weekly goals. */
+fun Item.nextDue(today: Long): Long? = (today + 1..today + 62).firstOrNull { due(it, emptySet()) == Due.YES }
+
+/** For how many days after [today] the doses left will last, or null if that is unknown, far off, or after the course ends. */
+fun Item.supplyDays(today: Long): Int? {
+    var left = stock ?: return null
+    if (weekly > 0) return (left * 7 / weekly).takeIf { it <= 60 && !isFinished(today + it + 1) }
+    for (day in 1..60) {
+        if (due(today + day, emptySet()) == Due.YES) left -= doses()
+        if (left < 0) return day - 1
+    }
+    return null
+}
+
+/**
+ * The next moment after [now] at [minutes] past midnight on a due day, or null if none is near. A weekly goal
+ * rings daily and decides then, because it depends on the ticks until that day.
+ */
+fun Item.nextDose(now: LocalDateTime, minutes: Int): LocalDateTime? =
+    (0L..62L).map { now.toLocalDate().plusDays(it).atTime(minutes / 60, minutes % 60) }
+        .firstOrNull {
+            val day = it.toLocalDate().toEpochDay()
+            it > now && if (weekly > 0) !isFinished(day) else due(day, emptySet()) == Due.YES
+        }
 
 private const val DAY_MINUTES = 1440
+private const val EARLY = 180
 
 /**
  * When reminders for one time of day stop: at midnight, or well before the item's next time, so a late
@@ -103,20 +193,26 @@ enum class CareDay { KEPT, MISSED, FREE, OPEN }
 
 /**
  * One state per day from the first tick to today. An item counts only from its own first tick, so adding
- * a medicine later does not spoil earlier days, and a removed one (say, the doctor stopped it) never hurts.
+ * a medicine later does not spoil earlier days. A removed one counts until the day it was removed; if that day
+ * is unknown (removed before 2.6), it does not count at all.
  */
 fun careDays(items: List<Item>, entries: List<Entry>, today: Long): List<CareDay> {
-    val care = items.filter { it.active && it.kind == ItemKind.CHECK }
+    val care = items.filter { (it.active || it.history.isNotEmpty()) && it.kind == ItemKind.CHECK }
     val masks = entries.groupBy { it.itemId }.mapValues { (_, list) -> list.associate { it.day to it.value.toInt() } }
     val first = care.mapNotNull { item -> masks[item.id]?.keys?.min()?.let { item.id to it } }.toMap()
     val start = first.values.minOrNull() ?: return emptyList()
+    val plans = care.associate { it.id to it.byDay() }
     return (start..today).map { day ->
-        val results = care.mapNotNull { item ->
+        val results = care.mapNotNull { now ->
+            if (now.isFinished(day)) return@mapNotNull null
+            val plan = plans.getValue(now.id)
+            val item = plan(day)
             val since = first[item.id] ?: Long.MAX_VALUE
             val ticked = masks[item.id]?.keys.orEmpty()
             if (item.weekly > 0) {
-                // A weekly goal is judged on Sunday, and not in the week it was started part-way through.
-                val short = day == weekStart(day) + 6 && since <= weekStart(day) && weekCount(day, ticked) < item.weekly
+                // A weekly goal is judged on Sunday, and not in the week it was started or raised part-way through.
+                val monday = weekStart(day)
+                val short = day == monday + 6 && since <= monday && weekCount(day, ticked) < minOf(item.weekly, plan(monday).weekly)
                 if (short) false else true.takeIf { day in ticked }
             } else if (item.due(day, ticked) == Due.YES && (day == today || day >= since)) item.isComplete(masks[item.id]?.get(day) ?: 0)
             else null
@@ -159,22 +255,72 @@ fun dayReport(item: Item, entries: List<Entry>, day: Long, today: Long, time: (I
     val entry = mine.firstOrNull { it.day == day }
     val first = mine.minOfOrNull { it.day }
     val ticked = mine.map { it.day }.toSet()
-    val week = "${weekCount(day, ticked)} of ${item.weekly} this week"
+    val plan = item.byDay()(day)
+    val week = "${weekCount(day, ticked)} of ${plan.weekly} this week"
     if (entry == null) return when {
-        !item.active || (day != today && (first == null || day < first)) -> null
-        item.weekly > 0 -> week
-        item.due(day, ticked) == Due.NO -> "Not due"
+        (!item.active && plan.days == 0 && plan.weekly == 0) || item.isFinished(day) || (day != today && (first == null || day < first)) -> null
+        plan.weekly > 0 -> week
+        plan.due(day, ticked) == Due.NO -> "Not due"
         day == today -> "Not done yet"
         else -> "Missed"
     }
     val mask = entry.value.toInt()
     // Ticks beyond today's number of times still show, in case the schedule was changed later.
-    val slots = maxOf(item.doses(), 32 - Integer.numberOfLeadingZeros(mask))
+    val slots = maxOf(if (item.history.isEmpty()) item.doses() else plan.doses(), 32 - Integer.numberOfLeadingZeros(mask))
     return (0 until slots).joinToString(", ") { slot ->
         when {
             mask and (1 shl slot) != 0 -> doneMinute(entry.doneAt, slot)?.let { "done at ${time(it)}" } ?: "done"
             day == today -> "not done yet"
             else -> "missed"
         }
-    }.replaceFirstChar { it.uppercase() } + if (item.weekly > 0 && item.active) ". $week" else ""
+    }.replaceFirstChar { it.uppercase() } + if (plan.weekly > 0 && item.active) ". $week" else ""
 }
+
+/** Doses done out of those due. [missedMost] is the time of day missed more often than any other, if there is one. */
+class CareStat(val done: Int, val due: Int, val missedMost: Int?) {
+    val percent get() = done * 100 / due
+}
+
+/** How regularly [item] was done from [from] on, counted from its first tick. Today counts only once done. Null without data. */
+fun careStat(item: Item, entries: List<Entry>, from: Long, today: Long): CareStat? {
+    val masks = entries.filter { it.itemId == item.id }.associate { it.day to it.value.toInt() }
+    val first = masks.keys.minOrNull() ?: return null
+    val plan = item.byDay()
+    var done = 0
+    var due = 0
+    val missed = IntArray(MAX_TIMES)
+    for (day in maxOf(from, first)..today) {
+        if (item.isFinished(day)) break
+        val then = plan(day)
+        if (then.weekly > 0) {
+            val monday = weekStart(day)
+            if (day != monday + 6 || day == today || first > monday) continue // judged when the week is over
+            val goal = minOf(then.weekly, plan(monday).weekly)
+            due += goal
+            done += minOf(goal, weekCount(day, masks.keys))
+        } else if (then.due(day, emptySet()) == Due.YES) for (slot in 0 until then.doses()) {
+            val taken = (masks[day] ?: 0) and (1 shl slot) != 0
+            if (taken) done++ else if (day < today) missed[slot]++
+            if (taken || day < today) due++
+        }
+    }
+    val most = missed.max()
+    return if (due == 0) null else CareStat(done, due, missed.indexOf(most).takeIf { most > 0 && item.doses() > 1 && missed.count { it == most } == 1 })
+}
+
+/** A schedule in words, such as "Every 2 weeks at 8:00 AM". */
+fun scheduleText(item: Item, time: (Int) -> String): String = when {
+    item.weekly > 0 -> if (item.weekly == 1) "Once a week" else "${item.weekly} times a week"
+    item.every == MONTHLY -> "Once a month"
+    item.every > 0 && item.every % 7 == 0 -> if (item.every == 7) "Every week" else "Every ${item.every / 7} weeks"
+    item.every > 0 -> "Every ${item.every} days"
+    item.days == EVERY_DAY -> "Every day"
+    else -> DayOfWeek.entries.filter { item.days and (1 shl it.value - 1) != 0 }.joinToString(", ") { it.getDisplayName(TextStyle.SHORT, Locale.getDefault()) }
+} + if (item.times.isEmpty()) "" else item.timeList().joinToString(", ", " at ") { time(it) }
+
+/** Appointments of today and tomorrow, in one line for the home page. */
+fun visitLine(visits: List<Visit>, today: Long, time: (Int) -> String): String? =
+    visits.filter { it.day in today..today + 1 }.minWithOrNull(compareBy({ it.day }, { it.minute ?: 0 }))
+        ?.let { "${it.title} ${if (it.day == today) "today" else "tomorrow"}${it.minute?.let { m -> " at ${time(m)}" }.orEmpty()}." }
+
+fun Note.tagList(): List<String> = tags.split(',').filter { it.isNotEmpty() }

@@ -97,21 +97,23 @@ class DataTest {
     @Test fun weeklyDoseSkipsToTheNextChosenDay() {
         val tuesday = LocalDateTime.of(2026, 12, 22, 9, 0)
         val monThu = 0b0001001
-        assertEquals(LocalDateTime.of(2026, 12, 24, 8, 0), nextDose(tuesday, 480, monThu))
-        assertEquals(LocalDateTime.of(2026, 12, 23, 8, 0), nextDose(tuesday, 480, EVERY_DAY))
+        assertEquals(LocalDateTime.of(2026, 12, 24, 8, 0), care(days = monThu).nextDose(tuesday, 480))
+        assertEquals(LocalDateTime.of(2026, 12, 23, 8, 0), care().nextDose(tuesday, 480))
         // Only Tuesday, already past: a full week later.
-        assertEquals(LocalDateTime.of(2026, 12, 29, 8, 0), nextDose(tuesday, 480, 0b0000010))
-        assertNull(nextDose(tuesday, 480, 0))
+        assertEquals(LocalDateTime.of(2026, 12, 29, 8, 0), care(days = 0b0000010).nextDose(tuesday, 480))
+        assertNull(care(days = 0).nextDose(tuesday, 480))
     }
 
-    @Test fun gardenNeverOffersTwoDosesOfOneMedicine() {
-        val twice = care("480,1260") // 8:00 and 21:00
-        fun slots(mask: Int, minute: Int) = openTasks(listOf(twice), mapOf(1L to mask), minute).map { it.slot }
-        assertEquals(emptyList<Int>(), slots(0, 299)) // more than three hours early
-        assertEquals(listOf(0), slots(0, 480))
-        assertEquals(emptyList<Int>(), slots(1, 600)) // morning done, evening not offered yet
-        assertEquals(listOf(1), slots(0, 1200)) // morning missed: only the evening dose
-        assertEquals(emptyList<Int>(), slots(2, 1300))
+    @Test fun everyDoseIsOfferedAllDay() {
+        val twice = care("480,1260").copy(id = 1) // 8:00 and 21:00
+        val pill = care("540").copy(id = 2)
+        val any = care().copy(id = 3)
+        val wash = care("600,700").copy(id = 4, weekly = 2)
+        val all = careTasks(listOf(twice, pill, any, wash))
+        assertEquals(listOf(3L to 0, 4L to 0, 1L to 0, 2L to 0, 1L to 1), all.map { it.item.id to it.slot })
+        // A tick closes only its own dose.
+        assertEquals(listOf(3L to 0, 4L to 0, 2L to 0, 1L to 1), all.filter { it.isOpen(mapOf(1L to 1)) }.map { it.item.id to it.slot })
+        assertEquals("2 left to win today's match.", matchLine(2, 1, false, false, false))
     }
 
     @Test fun completeNeedsEveryDose() {
@@ -214,6 +216,142 @@ class DataTest {
         assertEquals(CareDay.KEPT, days(5, 8, 10)[6]) // the first week began part-way
     }
 
+    @Test fun changingAScheduleNeverRewritesPastDays() {
+        val once = care("480")
+        val log = (0L..9L).map { Entry(1, monday + it, 1.0) }
+        val today = monday + 10
+        val twice = once.copy(times = "480,1260", history = once.closed(today))
+        assertEquals(10, careStreak(careDays(listOf(twice), log, today)).current)
+        assertEquals(CareDay.OPEN, careDays(listOf(twice), log + Entry(1, today, 1.0), today).last()) // both are needed from today
+        assertEquals("Done", dayReport(twice, log, monday, today) { "" })
+        assertEquals(twice.history, twice.closed(today)) // a second change on one day keeps the first record
+        // A missed day stays missed, whatever the schedule becomes.
+        val rare = once.copy(days = 1, history = once.closed(today))
+        assertEquals(CareDay.MISSED, careDays(listOf(rare), log.filter { it.day != monday + 3 }, today)[3])
+        // Away from day 5 to day 10: nothing was due.
+        val away = once.copy(history = once.copy(history = once.closed(monday + 5)).copy(days = 0, times = "").closed(today))
+        assertEquals(List(5) { CareDay.KEPT } + List(5) { CareDay.FREE } + CareDay.OPEN, careDays(listOf(away), log.take(5), today))
+        // Raising a weekly goal does not break the week it happens in.
+        val more = wash.copy(weekly = 4, history = wash.closed(monday + 4))
+        assertEquals(CareDay.FREE, careDays(listOf(more), listOf(0L, 2L).map { Entry(2, monday + it, 1.0) }, monday + 7)[6])
+    }
+
+    @Test fun aCourseEndsWithoutTouchingPastDays() {
+        val daily = care()
+        val vitamin = care("480").copy(id = 2, endsOn = monday + 9)
+        val log = (0L..14L).map { Entry(1, monday + it, 1.0) } + (0L..9L).filter { it != 4L }.map { Entry(2, monday + it, 1.0) }
+        val days = careDays(listOf(daily, vitamin), log, monday + 14)
+        assertEquals(listOf(4), days.indices.filter { days[it] == CareDay.MISSED }) // the miss stays, the days after the end are clean
+        assertEquals(CareDay.KEPT, days.last())
+        assertEquals(Due.YES, vitamin.due(monday + 9, emptySet()))
+        assertEquals(Due.NO, vitamin.due(monday + 10, emptySet()))
+        assertNull(dayReport(vitamin, log, monday + 10, monday + 14) { "" })
+        // Started again on day 12: the days in between were not due.
+        val again = vitamin.copy(endsOn = null, history = vitamin.copy(history = vitamin.closed(vitamin.runEnd(monday + 12))).paused(monday + 12))
+        assertEquals(listOf(4, 12, 13), careDays(listOf(daily, again), log, monday + 14).let { d -> d.indices.filter { d[it] == CareDay.MISSED } })
+        // A weekly goal is not judged in the week its course ends.
+        val short = wash.copy(endsOn = monday + 9)
+        assertEquals(CareDay.KEPT, careDays(listOf(daily, short), log.filter { it.itemId == 1L } + listOf(0L, 2L).map { Entry(2, monday + it, 1.0) }, monday + 14)[13])
+    }
+
+    @Test fun aRemovedTaskKeepsItsOldMisses() {
+        val daily = care()
+        val pill = care().copy(id = 2)
+        val log = (0L..9L).map { Entry(1, monday + it, 1.0) } + listOf(0L, 1L, 3L).map { Entry(2, monday + it, 1.0) }
+        val gone = pill.copy(active = false, history = pill.closed(monday + 5))
+        val days = careDays(listOf(daily, gone), log, monday + 9)
+        assertEquals(listOf(2, 4), days.indices.filter { days[it] == CareDay.MISSED })
+        assertEquals("Missed", dayReport(gone, log, monday + 2, monday + 9) { "" })
+        assertNull(dayReport(gone, log, monday + 6, monday + 9) { "" })
+        // A weekly goal is not judged in the week it is removed.
+        val soap = wash.copy(active = false, history = wash.closed(monday + 9))
+        val washed = careDays(listOf(daily, soap), (0L..14L).map { Entry(1, monday + it, 1.0) } + Entry(2, monday, 1.0), monday + 14)
+        assertEquals(listOf(6), washed.indices.filter { washed[it] == CareDay.MISSED })
+    }
+
+    @Test fun intervalsAndMonthsFollowTheirFirstDay() {
+        fun day(m: Int, d: Int) = LocalDate.of(2027, m, d).toEpochDay()
+        fun dueDays(item: Item, from: Long, days: Int) = (0L until days).filter { item.due(from + it, emptySet()) == Due.YES }
+        val other = care().copy(every = 2, anchor = monday)
+        assertEquals(listOf(0L, 2L, 4L, 6L), dueDays(other, monday, 7))
+        assertEquals(emptyList<Long>(), dueDays(other, monday - 7, 7)) // not before its first day
+        val monthly = care().copy(every = MONTHLY, anchor = day(1, 31))
+        assertEquals(listOf(day(1, 31), day(2, 28), day(3, 31), day(4, 30)), dueDays(monthly, day(1, 1), 120).map { it + day(1, 1) })
+        assertEquals(LocalDateTime.of(2027, 2, 28, 8, 0), monthly.nextDose(LocalDateTime.of(2027, 1, 31, 9, 0), 480))
+        assertEquals(day(2, 28), monthly.nextDue(day(1, 31)))
+        // Days off neither break nor extend the streak, and the past keeps the older daily plan.
+        val changed = other.copy(anchor = monday + 4, history = care().closed(monday + 4))
+        val log = listOf(0L, 1L, 2L, 3L, 4L, 6L).map { Entry(1, monday + it, 1.0) }
+        assertEquals(6, careStreak(careDays(listOf(changed), log, monday + 7)).current)
+        assertEquals(changed.history, changed.closed(monday + 4))
+        // A record written by 2.6 has no interval.
+        assertEquals(EVERY_DAY, other.copy(history = "$monday|127|0|;").byDay()(monday - 1).days)
+        assertEquals(Due.YES, other.copy(history = "$monday|127|0|;").byDay()(monday - 1).due(monday - 1, emptySet()))
+        assertEquals("Every 2 weeks at 480", scheduleText(care("480").copy(every = 14)) { "$it" })
+    }
+
+    @Test fun careStatCountsDosesFairly() {
+        val twice = care("480,1260")
+        val log = listOf(Entry(1, monday, 3.0), Entry(1, monday + 1, 1.0), Entry(1, monday + 3, 1.0), Entry(1, monday + 4, 1.0))
+        val stat = careStat(twice, log, monday - 30, monday + 4)!!
+        assertEquals(5 to 9, stat.done to stat.due) // nothing before the first tick, and today's open dose is not a miss
+        assertEquals(55, stat.percent)
+        assertEquals(1, stat.missedMost)
+        assertNull(careStat(twice, emptyList(), monday, monday + 4))
+        val weeks = careStat(wash, listOf(0L, 1L, 2L, 8L).map { Entry(2, monday + it, 1.0) }, monday, monday + 15)!!
+        assertEquals(3 to 4, weeks.done to weeks.due) // extra washes do not make up for another week
+    }
+
+    @Test fun supplyLastsUntilTheDosesRunOut() {
+        assertEquals(5, care("480,1260").copy(stock = 11).supplyDays(monday))
+        assertEquals(0, care().copy(stock = 0).supplyDays(monday))
+        assertEquals(7, wash.copy(stock = 2).supplyDays(monday))
+        assertNull(care().supplyDays(monday))
+        assertNull(care().copy(stock = 5, endsOn = monday + 5).supplyDays(monday)) // enough for the course
+        assertEquals(4, care().copy(stock = 4, endsOn = monday + 5).supplyDays(monday))
+    }
+
+    @Test fun reportListsCareSymptomsAndNotes() {
+        val pill = care("480").copy(name = "Pill", endsOn = monday + 90)
+        val journey = Journey(
+            Tracker(1, "Hair", monday, Kind.HAIR), emptyList(), emptyList(), listOf(pill), listOf(Entry(1, monday, 1.0), Entry(1, monday + 2, 1.0)),
+            listOf(Note(1, monday + 2, "Slept badly", "Itching,Shedding"), Note(1, monday, "", "Shedding"), Note(1, monday - 9, "Too old", "Redness")), emptySet(), emptyList(),
+        )
+        fun lines(notes: Boolean) = reportLines(journey, monday - 30, monday + 2, notes) { "$it" }.map { it.second }
+        val all = lines(true)
+        assertTrue("Pill: 66%, 2 of 3 done" in all)
+        assertTrue(all.any { it.startsWith("Every day at 480. Until ") })
+        assertTrue(all.any { it.startsWith("Shedding: 2 days") } && all.none { "Redness" in it || "Too old" in it })
+        assertTrue(all.any { "Slept badly" in it } && lines(false).none { "Slept badly" in it })
+    }
+
+    @Test fun visitLineNamesTheNextOne() {
+        val visits = listOf(Visit(1, 1, "Blood test", monday + 1, 600), Visit(2, 1, "Doctor", monday + 5))
+        assertEquals("Blood test tomorrow at 600.", visitLine(visits, monday) { "$it" })
+        assertNull(visitLine(visits, monday + 2) { "$it" })
+        assertEquals("Doctor today.", visitLine(visits, monday + 5) { "$it" })
+    }
+
+    @Test fun courseCountsFromTheFirstDose() {
+        fun day(m: Int, d: Int) = LocalDate.of(2026, m, d).toEpochDay()
+        assertEquals(day(9, 23), courseEnd(day(6, 23), day(7, 1), 3))
+        assertEquals(day(9, 23), courseEnd(null, day(6, 23), 3))
+        assertEquals(day(12, 1), courseEnd(day(1, 1), day(9, 1), 3)) // already over: a new one from today
+        assertEquals(day(2, 28), courseEnd(null, day(1, 31), 1))
+    }
+
+    @Test fun ticksFollowTheirTimes() {
+        val morning = Entry(1, 1, 1.0, "485")
+        fun moved(entry: Entry, old: List<Int>, new: List<Int>) = entry.moved(old, new).let { it.value.toInt() to it.doneAt }
+        assertEquals(2 to ",485", moved(morning, listOf(480, 1260), listOf(360, 480, 1260))) // an earlier time was added
+        assertEquals(1 to "485", moved(morning, listOf(480, 1260), listOf(510, 1260))) // the time itself moved
+        assertEquals(2 to ",485", moved(morning, listOf(480, 1260), listOf(1260, 1320))) // the new time, not the old evening dose
+        assertEquals(1 to "485", moved(morning, listOf(480), emptyList()))
+        assertEquals(1 to "485", moved(morning, emptyList(), listOf(480, 1260)))
+        assertEquals(1 to "1265", moved(Entry(1, 1, 2.0, ",1265"), listOf(480, 1260), listOf(480))) // still counts as taken
+        assertEquals(3 to "485,1265", moved(Entry(1, 1, 3.0, "485,1265"), listOf(480, 1260), listOf(480, 1260)))
+    }
+
     @Test fun weeklyReportShowsTheWeekTotal() {
         val entries = listOf(Entry(2, monday, 1.0, "485"))
         fun report(day: Long) = dayReport(wash, entries, monday + day, monday + 6) { "$it" }
@@ -275,12 +413,93 @@ class DataTest {
         }
     }
 
-    @Test fun widgetNamesNoMedicine() {
+    @Test fun widgetRedrawsWhenDayOrSkyChanges() {
+        val night = LocalDateTime.of(2027, 1, 4, 19, 0)
+        assertEquals(LocalDateTime.of(2027, 1, 5, 0, 0), nextRedraw(night))
+        // The hours where skyAt changes.
+        assertEquals(listOf(5, 5, 8, 17, 19), listOf(0, 4, 5, 8, 18).map { nextRedraw(night.withHour(it)).hour })
+    }
+
+    @Test fun widgetNeedsASecondTapOnTheSameButton() {
+        val taps = TapTwice(5000)
+        assertEquals(listOf(false, true, false), listOf(0L, 1000L, 1500L).map { taps.tap("a", it) }) // a third tap starts over
+        assertEquals(false, taps.tap("b", 2000))
+        assertEquals(false, taps.tap("a", 2500))
+        assertEquals(false, taps.tap("a", 7500)) // too late
+        assertTrue(taps.isWaiting("a", 8000) && !taps.isWaiting("b", 8000) && !taps.isWaiting("a", 12500))
+    }
+
+    @Test fun eachWidgetGetsItsOwnJourney() {
+        assertEquals(mapOf(7 to 1L, 8 to 2L), widgetJourneys(listOf(7, 8), emptyMap(), listOf(1, 2)))
+        assertEquals(mapOf(7 to 2L, 8 to 1L), widgetJourneys(listOf(7, 8), mapOf(7 to 2L, 5 to 1L), listOf(1, 2))) // widget 5 was removed
+        assertEquals(mapOf(7 to 1L), widgetJourneys(listOf(7), mapOf(7 to 9L), listOf(1))) // journey 9 was removed
+        assertEquals(emptyMap<Int, Long>(), widgetJourneys(listOf(7), emptyMap(), emptyList()))
+    }
+
+    @Test fun widgetCountsAndOffersTodaysTasks() {
         fun journey(kind: Kind, items: List<Item>, entries: List<Entry>) =
             Journey(Tracker(1, "Mine", monday, kind), listOf(Angle(1, 1, "Top")), emptyList(), items, entries, emptyList(), emptySet(), emptyList())
         val pill = care().copy(id = 1, name = "Finasteride")
         assertEquals("1 task, 1 photo left", widgetLine(journey(Kind.HAIR, listOf(pill), emptyList()), monday).status)
         assertEquals("1 photo left", widgetLine(journey(Kind.HAIR, listOf(pill), listOf(Entry(1, monday, 1.0))), monday).status)
+        val twice = pill.copy(times = "480,1260")
+        assertEquals("2 tasks, 1 photo left", widgetLine(journey(Kind.HAIR, listOf(twice), emptyList()), monday).status) // counted like the home buttons
         assertEquals("Workout done, 1 of 3 this week", widgetLine(journey(Kind.EXERCISE, listOf(workoutItem.copy(id = 1)), gym(1)), monday).status)
+        val water = care().copy(id = 2, name = "Water")
+        val tasks = widgetLine(journey(Kind.HAIR, listOf(twice, water), listOf(Entry(1, monday, 1.0))), monday).tasks
+        fun names(room: Int) = widgetTasks(tasks, room).map { "${it.task.item.name} ${it.task.slot} ${it.done}" }
+        assertEquals(3, names(3).size)
+        assertEquals(tasks.filter { !it.done }.map { "${it.task.item.name} ${it.task.slot} false" }, names(2)) // the ticked dose makes room
+        assertEquals(emptyList<String>(), names(0))
+    }
+
+    private fun run(cup: Cup, wins: Set<Long>, today: Long) = cupRun(cup, 1, wins, today) // season day n is day n
+
+    @Test fun cupsFollowTheSeasonInOrder() {
+        assertEquals(Cup.entries.map { it.last }.sorted(), Cup.entries.map { it.last })
+        assertTrue(Cup.entries.all { it.firstDay >= 1 && it.last <= SEASON_DAYS })
+    }
+
+    @Test fun singleCupIsWonOnTheDecidingDayOrLostOnceOutOfReach() {
+        assertEquals(10L, run(Cup.GAMPER, (1L..10L).toSet(), 10).wonOn)
+        assertEquals(CupState.OPEN, run(Cup.GAMPER, (1L..9L).toSet(), 9).state)
+        // Four misses still leave ten chances; the fifth ends it.
+        assertEquals(CupState.OPEN, run(Cup.GAMPER, emptySet(), 5).state)
+        assertEquals(CupState.LOST, run(Cup.GAMPER, emptySet(), 6).state)
+        assertEquals(CupState.AHEAD, run(Cup.SUPERCOPA, emptySet(), 146).state)
+    }
+
+    @Test fun knockoutCupNeedsEveryRound() {
+        val all = (161L..255L).toSet()
+        assertEquals(CupState.WON, run(Cup.COPA, all, 255).state)
+        assertEquals(1, run(Cup.COPA, all, 185).round)
+        // Six misses in the second round put the player out, whatever follows.
+        assertEquals(CupState.LOST, run(Cup.COPA, all - (180L..185L).toSet(), 255).state)
+    }
+
+    @Test fun superCupNeedsLastSeasonsChampionsLeague() {
+        val wins = (1L..800L).toSet()
+        val seasons = seasons(1, wins, 400)
+        assertEquals(listOf(1, 2), seasons.map { it.number })
+        assertEquals(CupState.CLOSED, seasons[0].runs.first { it.cup == Cup.SUPER_CUP }.state)
+        assertEquals(CupState.WON, seasons[1].runs.first { it.cup == Cup.SUPER_CUP }.state)
+        assertTrue(seasons[0].runs.any { it.cup == Cup.CLUB_WORLD } && seasons[1].runs.any { it.cup == Cup.WORLD })
+        assertEquals(35, seasons[1].day)
+        assertEquals(setOf("1:GAMPER"), trophyKeys(seasons, before = 11))
+        assertEquals(1, trophyCount(trophyKeys(seasons), Cup.LIGA))
+    }
+
+    @Test fun matchIsWonByAllCareOrByAPhotoWhenNoneIsDue() {
+        val monday = LocalDate.of(2026, 12, 21).toEpochDay()
+        val pill = Item(1, 1, "Tablet", ItemKind.CHECK, days = 1) // Mondays only
+        fun journey(items: List<Item>, entries: List<Entry>, photos: Set<Long>) =
+            Journey(Tracker(1, "Hair", monday - 30, Kind.HAIR), emptyList(), emptyList(), items, entries, emptyList(), photos, emptyList())
+        val done = listOf(Entry(1, monday - 7, 1.0))
+        val j = journey(listOf(pill), done, setOf(monday - 9, monday - 5, monday))
+        // The photo on this Monday does not win it while the tablet is open.
+        assertEquals(setOf(monday - 9, monday - 7, monday - 5), j.matchWins(monday))
+        assertEquals(monday - 9, j.firstMatch(monday))
+        // Removing the tablet later keeps the match it won.
+        assertTrue(monday - 7 in journey(listOf(pill.copy(active = false)), done, emptySet()).matchWins(monday))
     }
 }

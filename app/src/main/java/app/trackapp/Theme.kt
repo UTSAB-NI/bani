@@ -2,14 +2,20 @@ package app.trackapp
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
@@ -24,7 +30,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.ExperimentalTextApi
@@ -34,6 +45,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -56,7 +68,7 @@ private val light = lightColorScheme(
     outline = Color(0xFF7890A5), outlineVariant = Color(0xFFC5D5DF),
 )
 
-private val dark = darkColorScheme(
+val darkColors = darkColorScheme(
     primary = Color(0xFFB3C3FF), onPrimary = Ink,
     primaryContainer = Color(0xFF2B4192), onPrimaryContainer = Color(0xFFE3E9FF),
     secondaryContainer = Color(0xFF235440), onSecondaryContainer = Color(0xFFDDF3DD),
@@ -92,7 +104,7 @@ private val type = Typography(
 
 @Composable
 fun TrackTheme(content: @Composable () -> Unit) = MaterialTheme(
-    colorScheme = if (isSystemInDarkTheme()) dark else light,
+    colorScheme = if (isSystemInDarkTheme()) darkColors else light,
     typography = type,
     shapes = Shapes(small = RoundedCornerShape(12.dp), extraLarge = RoundedCornerShape(32.dp)),
     content = content,
@@ -117,5 +129,35 @@ fun GameButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier,
                 .defaultMinSize(minHeight = 56.dp).padding(horizontal = 28.dp, vertical = 12.dp),
             Alignment.Center,
         ) { Text(text, color = Ink, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center) }
+    }
+}
+
+private val panelShape = RoundedCornerShape(24.dp)
+
+/** The app's one card: a raised white tile that groups what belongs together. */
+@Composable
+fun Panel(modifier: Modifier = Modifier, gap: Dp = 12.dp, content: @Composable ColumnScope.() -> Unit) = Column(
+    modifier.fillMaxWidth().shadow(8.dp, panelShape, ambientColor = Color(0x5517324D), spotColor = Color(0x5517324D))
+        .background(MaterialTheme.colorScheme.surfaceContainer, panelShape).padding(16.dp),
+    Arrangement.spacedBy(gap), content = content,
+)
+
+/** A round tick that fills and draws itself. Only a picture: the row around it takes the tap. */
+@Composable
+fun Tick(done: Boolean, modifier: Modifier = Modifier) {
+    val fill by animateFloatAsState(if (done) 1f else 0f, tween(320), label = "tick")
+    val outline = MaterialTheme.colorScheme.outline
+    Canvas(modifier.size(32.dp)) {
+        val r = size.minDimension / 2
+        drawCircle(outline, r - 1.dp.toPx(), style = Stroke(2.dp.toPx()))
+        if (fill > 0f) {
+            drawCircle(Color(0xFF2E8B4C), r * (0.4f + 0.6f * fill), alpha = fill)
+            val a = Offset(r * 0.56f, r * 1.04f)
+            val b = Offset(r * 0.88f, r * 1.36f)
+            val c = Offset(r * 1.46f, r * 0.70f)
+            val pen = 3.dp.toPx()
+            drawLine(Color.White, a, lerp(a, b, (fill * 2.5f).coerceAtMost(1f)), pen, StrokeCap.Round)
+            if (fill > 0.4f) drawLine(Color.White, b, lerp(b, c, (fill - 0.4f) / 0.6f), pen, StrokeCap.Round)
+        }
     }
 }

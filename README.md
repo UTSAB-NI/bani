@@ -22,16 +22,20 @@ To update, install the newer APK over the old one. Your data stays. Do not unins
 ## Features
 
 **Medicines and habits**
-- Schedule each task every day, on set weekdays, or a number of times a week on any days.
+- Schedule each task every day, on set weekdays, a number of times a week on any days, or every few days, weeks or month.
+- Enter how many doses are left, and the app warns you a week before they run out.
+- A prescription can have an end date. The app says so a week before; after the last day the task and its reminders stop by themselves.
+- Changing a schedule counts from that day on. Past days keep the schedule they had, so a streak is never rewritten.
 - Reminders repeat until the task is done or skipped. Each task has its own interval, or can ring once.
 - A morning reminder stops well before the evening dose, so a late dose is never pushed close to the next one.
+- On the home page, hold a task to mark it done, so a stray touch does nothing.
 
 **Photos**
 - Choose your own angles, such as hairline or crown.
 - Front and back camera, flash, zoom, a timer, and an overlay of an earlier photo to help you line up the next one.
+- A volume key works as the shutter, for photos you cannot see yourself take.
 - Import older photos. They keep their original date when the file has one.
-
-- Compare two dates side by side, or play an angle as a time-lapse and save it as a video.
+- Compare two dates side by side, flip between them in one spot, play an angle as a time-lapse and save it as a video, or see one photo per month.
 
 **Exercise**
 - Aim to stay fit, lose weight or build muscle. One tap logs a workout; sets, reps and weights are optional.
@@ -42,17 +46,20 @@ To update, install the newer APK over the old one. Your data stays. Do not unins
 **Motivation**
 - Each day with a photo or a logged number grows a leaf, from seed to grand tree.
 - The care streak forgives one missed day a week. Milestones bring garden friends, which stay even if the streak ends.
+- A football look for any journey except exercise: pencil > **Look**. The stadium grows, full days count as wins, and a season has cups to win. Switching back and forth loses nothing.
 - Chapters, badges, and a letter to yourself that opens after 180 days.
 
 **Records**
 - A calendar shows what was done on any day, and when.
-- Charts for every number and exercise.
-- A home screen widget shows what is left today. It never names a medicine.
+- How regularly each medicine was taken, and charts for every number and exercise.
+- Symptoms to pick from a list, and appointments with reminders.
+- A PDF report for your doctor with all of this, and photos and notes if you want.
+- A home screen widget for each journey shows its scene, streak and what is left today, with buttons to tick each task. A second tap confirms. The buttons show medicine names, so anyone who sees your home screen can read them.
 - Each day locks at midnight, so the history stays honest. Notes can still be edited.
 
 ## Privacy
 
-Everything stays on the phone, unless you share a photo or save a video to the gallery. Bani has no account and no internet permission, and its data is excluded from Android's cloud backup.
+Everything stays on the phone, unless you share a photo or report, or save a video to the gallery. Bani has no account and no internet permission, and its data is excluded from Android's cloud backup.
 
 That also means nothing is saved elsewhere for you. Use **Edit journey > Backup and restore** to save a ZIP file of all data and photos. The ZIP is not encrypted, so keep it somewhere private.
 
@@ -88,9 +95,12 @@ Kotlin, Jetpack Compose, Room, CameraX and Coil, in one module. Everything is in
 | `Reminders.kt` | Alarms and notifications |
 | `Garden.kt`, `Plant.kt`, `CareUi.kt`, `Friends.kt` | Main screen and its drawings |
 | `GymUi.kt`, `Person.kt` | The gym and its drawings |
+| `Season.kt`, `Football.kt`, `Matchday.kt`, `SeasonScreen.kt`, `PreviewScreen.kt` | The football look: rules, drawings and screens |
 | `CameraScreen.kt`, `Album.kt`, `Compare.kt`, `TimeLapse.kt` | Taking, viewing and comparing photos |
 | `LogScreen.kt`, `HistoryScreen.kt`, `PathScreen.kt`, `EditScreen.kt`, `Charts.kt` | The other screens |
-| `Backup.kt`, `Lock.kt`, `Widget.kt` | Export and restore, app lock, home screen widget |
+| `Report.kt`, `Visits.kt` | Medicine statistics, the PDF report, and appointments |
+| `Widget.kt`, `WidgetArt.kt`, `WidgetSetup.kt` | The home screen widget |
+| `Backup.kt`, `Lock.kt` | Export and restore, app lock |
 
 When you change a database entity, raise `DB_VERSION`, add an `AutoMigration`, and commit the new file in `app/schemas`.
 
@@ -101,3 +111,5 @@ Bani records what you tell it. It does not check doses or interactions. Follow y
 ## Credits
 
 The typeface is [Baloo 2](https://github.com/EkType/Baloo2), under the [SIL Open Font License](BALOO2-OFL.txt).
+
+The football look is an unofficial fan drawing. Bani is not connected to or endorsed by FC Barcelona or any player. The club crest belongs to FC Barcelona.

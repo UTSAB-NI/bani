@@ -70,6 +70,9 @@ data class Tracker(
     @ColumnInfo(defaultValue = "FIT") val goal: Goal = Goal.FIT,
     /** Weight to reach, for [Goal.LOSE]. */
     val target: Double? = null,
+    @ColumnInfo(defaultValue = "GARDEN") val theme: Theme = Theme.GARDEN,
+    /** Cups already won, as "season:CUP" separated by commas, so a later edit never takes one away. */
+    @ColumnInfo(defaultValue = "") val trophies: String = "",
 )
 
 @Entity(
@@ -108,6 +111,16 @@ data class Item(
     @ColumnInfo(defaultValue = "0") val weekly: Int = 0,
     /** Minutes between repeats of a missed reminder; 0 rings once. */
     @ColumnInfo(defaultValue = "30") val repeatEvery: Int = 30,
+    /** Earlier schedules, so a change never rewrites the days before it; see [byDay]. */
+    @ColumnInfo(defaultValue = "") val history: String = "",
+    /** The last day of a prescription, or null if it has no end. */
+    val endsOn: Long? = null,
+    /** Above 0: due every so many days, counted from [anchor]. [MONTHLY]: once a month. 0: [days] or [weekly] decide. */
+    @ColumnInfo(defaultValue = "0") val every: Int = 0,
+    /** The first due day of an [every] schedule. */
+    @ColumnInfo(defaultValue = "0") val anchor: Long = 0,
+    /** Doses left in the pack, counted down by every tick, or null if not tracked. */
+    val stock: Int? = null,
 )
 
 /** One item's value on one day. For a checklist item, bit n of the value means its n-th time that day is done. */
@@ -137,7 +150,23 @@ data class Lift(
     primaryKeys = ["trackerId", "day"],
     foreignKeys = [ForeignKey(Tracker::class, ["id"], ["trackerId"], onDelete = ForeignKey.CASCADE)],
 )
-data class Note(val trackerId: Long, val day: Long, val text: String)
+data class Note(
+    val trackerId: Long, val day: Long, val text: String,
+    /** Symptoms picked from a list, comma separated. */
+    @ColumnInfo(defaultValue = "") val tags: String = "",
+)
+
+/** An appointment, such as a blood test. */
+@Entity(
+    foreignKeys = [ForeignKey(Tracker::class, ["id"], ["trackerId"], onDelete = ForeignKey.CASCADE)],
+    indices = [Index("trackerId")],
+)
+data class Visit(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val trackerId: Long, val title: String, val day: Long,
+    /** Minutes after midnight, or null if no time was given. */
+    val minute: Int? = null,
+)
 
 @Entity(
     foreignKeys = [ForeignKey(Angle::class, ["id"], ["angleId"], onDelete = ForeignKey.CASCADE)],
@@ -185,11 +214,33 @@ interface TrackDao {
     @Query("SELECT * FROM Lift WHERE trackerId = :trackerId ORDER BY day DESC, id")
     fun lifts(trackerId: Long): Flow<List<Lift>>
 
+    @Query("SELECT * FROM Visit WHERE trackerId = :trackerId ORDER BY day, minute")
+    fun visits(trackerId: Long): Flow<List<Visit>>
+
+    @Query("SELECT * FROM Visit WHERE id = :id")
+    suspend fun visit(id: Long): Visit?
+
+    @Query("SELECT * FROM Visit WHERE day >= :from")
+    suspend fun visitsFrom(from: Long): List<Visit>
+
+    @Insert suspend fun insert(visit: Visit): Long
+    @Update suspend fun update(visit: Visit)
+    @Delete suspend fun delete(visit: Visit)
+
+    @Query("UPDATE Item SET stock = MAX(stock - :used, 0) WHERE id = :id AND stock IS NOT NULL")
+    suspend fun useStock(id: Long, used: Int)
+
     @Upsert suspend fun put(lift: Lift)
     @Delete suspend fun delete(lift: Lift)
 
     @Query("UPDATE Tracker SET goal = :goal, target = :target WHERE id = :id")
     suspend fun setGoal(id: Long, goal: Goal, target: Double?)
+
+    @Query("UPDATE Tracker SET theme = :theme WHERE id = :id")
+    suspend fun setTheme(id: Long, theme: Theme)
+
+    @Query("UPDATE Tracker SET trophies = :trophies WHERE id = :id")
+    suspend fun setTrophies(id: Long, trophies: String)
 
     @Query("UPDATE Tracker SET kind = :kind, remindAt = NULL WHERE id = :id")
     suspend fun setKind(id: Long, kind: Kind)
@@ -200,10 +251,15 @@ interface TrackDao {
     @Query("UPDATE Entry SET goal = :goal WHERE itemId = :itemId AND day >= :from AND goal > :goal")
     suspend fun lowerGoal(itemId: Long, from: Long, goal: Int)
 
-    /** Lowering a weekly goal counts for the current week at once; past weeks keep the goal they had. */
+    /** Past days keep the schedule they had. Lowering a weekly goal counts for the current week at once. */
     @Transaction
     suspend fun saveItem(item: Item, today: Long) {
-        update(item)
+        val old = item(item.id) ?: return
+        val changed = old.days != item.days || old.weekly != item.weekly || old.doses() != item.doses() || old.every != item.every || old.anchor != item.anchor
+        val closed = old.closed(old.runEnd(today))
+        val again = old.isFinished(today) && !item.isFinished(today)
+        update(item.copy(history = if (again) old.copy(history = closed).paused(today) else if (changed) closed else old.history))
+        entry(item.id, today)?.let { put(it.moved(old.timeList(), item.timeList())) }
         if (item.weekly > 0) lowerGoal(item.id, weekStart(today), item.weekly)
     }
 
@@ -242,12 +298,14 @@ interface TrackDao {
 
     @Transaction
     suspend fun setDone(itemId: Long, day: Long, slot: Int, done: Boolean) {
+        val item = item(itemId) ?: return // removed while its notification or button was still showing
         val old = entry(itemId, day)
         val before = old?.value?.toInt() ?: 0
         val after = if (done) before or (1 shl slot) else before and (1 shl slot).inv()
         val now = LocalTime.now().let { it.hour * 60 + it.minute }
+        useStock(itemId, after.countOneBits() - before.countOneBits())
         if (after == 0) clearEntry(itemId, day)
-        else if (after != before) put(Entry(itemId, day, after.toDouble(), withDoneMinute(old?.doneAt.orEmpty(), slot, now.takeIf { done }), item(itemId)?.weekly ?: 0))
+        else if (after != before) put(Entry(itemId, day, after.toDouble(), withDoneMinute(old?.doneAt.orEmpty(), slot, now.takeIf { done }), item.weekly))
     }
 
     @Query("UPDATE Tracker SET remindEvery = :minutes WHERE id = :id")
@@ -309,8 +367,8 @@ interface TrackDao {
     @Query("UPDATE Item SET name = :name WHERE id = :id")
     suspend fun renameItem(id: Long, name: String)
 
-    @Query("UPDATE Item SET active = :active WHERE id = :id")
-    suspend fun setItemActive(id: Long, active: Boolean)
+    @Query("SELECT MAX(day) FROM Entry WHERE itemId = :itemId")
+    suspend fun lastDay(itemId: Long): Long?
 
     @Query("DELETE FROM Item WHERE id = :id AND NOT EXISTS (SELECT 1 FROM Entry WHERE itemId = :id)")
     suspend fun deleteUnusedItem(id: Long): Int
@@ -325,8 +383,18 @@ interface TrackDao {
     }
 
     @Transaction
-    suspend fun removeItem(id: Long) {
-        if (deleteUnusedItem(id) == 0) setItemActive(id, false)
+    suspend fun removeItem(id: Long, today: Long) {
+        if (deleteUnusedItem(id) > 0) return
+        item(id)?.let { update(it.copy(active = false, history = it.closed(it.runEnd(today)))) }
+    }
+
+    /** Nothing was due while the item was away, so those days are not misses. */
+    @Transaction
+    suspend fun restoreItem(id: Long, today: Long) {
+        val old = item(id) ?: return
+        // Versions before 2.6 did not store when it was removed; the last tick is the closest known day.
+        val known = if (old.history.isEmpty()) old.copy(history = old.closed((lastDay(id) ?: today) + 1)) else old
+        update(old.copy(active = true, history = known.paused(today), endsOn = old.endsOn.takeIf { !old.isFinished(today) }))
     }
 
     @Insert suspend fun insert(tracker: Tracker): Long
@@ -352,7 +420,7 @@ interface TrackDao {
     }
 }
 
-const val DB_VERSION = 7
+const val DB_VERSION = 10
 
 /** The old hair wash preset had fixed days only because there was no weekly goal yet. */
 class WashGoal : AutoMigrationSpec {
@@ -362,9 +430,9 @@ class WashGoal : AutoMigrationSpec {
 const val DB_NAME = "track.db"
 
 @Database(
-    entities = [Tracker::class, Angle::class, Photo::class, Item::class, Entry::class, Note::class, Lift::class],
+    entities = [Tracker::class, Angle::class, Photo::class, Item::class, Entry::class, Note::class, Lift::class, Visit::class],
     version = DB_VERSION,
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5, spec = WashGoal::class), AutoMigration(from = 5, to = 6), AutoMigration(from = 6, to = 7)],
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5, spec = WashGoal::class), AutoMigration(from = 5, to = 6), AutoMigration(from = 6, to = 7), AutoMigration(from = 7, to = 8), AutoMigration(from = 8, to = 9), AutoMigration(from = 9, to = 10)],
 )
 abstract class TrackDb : RoomDatabase() {
     abstract fun dao(): TrackDao
@@ -374,7 +442,7 @@ abstract class TrackDb : RoomDatabase() {
 class Journey(
     val tracker: Tracker, val angles: List<Angle>, val photos: List<Photo>,
     val items: List<Item>, val entries: List<Entry>, val notes: List<Note>, val leafDays: Set<Long>,
-    val lifts: List<Lift>,
+    val lifts: List<Lift>, val visits: List<Visit> = emptyList(),
 )
 
 class TrackApp : Application(), SingletonImageLoader.Factory {
@@ -395,9 +463,9 @@ class TrackApp : Application(), SingletonImageLoader.Factory {
         combine(
             combine(dao.tracker(id), dao.angles(id), dao.photos(id), ::Triple),
             combine(dao.items(id), dao.entries(id), dao.notes(id), ::Triple),
-            dao.leafDays(id), dao.lifts(id),
-        ) { (tracker, angles, photos), (items, entries, notes), days, lifts ->
-            tracker?.let { Journey(it, angles, photos, items, entries, notes, days.toSet(), lifts) }
+            dao.leafDays(id), dao.lifts(id), dao.visits(id),
+        ) { (tracker, angles, photos), (items, entries, notes), days, lifts, visits ->
+            tracker?.let { Journey(it, angles, photos, items, entries, notes, days.toSet(), lifts, visits) }
         }.flowOn(Dispatchers.Default)
 
     override fun newImageLoader(context: PlatformContext) = ImageLoader.Builder(context).crossfade(180).build()
@@ -409,6 +477,8 @@ class TrackApp : Application(), SingletonImageLoader.Factory {
         super.onCreate()
         Backup.applyPending(this) // must run before anything opens the database
         File(cacheDir, VIDEO_DIR).deleteRecursively() // shared or saved already
+        // Unreviewed camera shots left by a crash. A fresh one may still be waiting for "Keep".
+        cacheDir.listFiles { f -> f.name.startsWith("shot") && f.lastModified() < System.currentTimeMillis() - 86_400_000 }?.forEach { it.delete() }
         scope.launch { Reminders.scheduleAll(this@TrackApp) }
         scope.launch {
             db.invalidationTracker.createFlow("Tracker", "Angle", "Photo", "Item", "Entry").collect {

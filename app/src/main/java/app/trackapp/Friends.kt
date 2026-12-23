@@ -1,12 +1,9 @@
 package app.trackapp
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -27,14 +24,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -59,8 +59,7 @@ private val Glow = Color(0xFFFFF0A0)
 @Composable
 fun FriendsLayer(best: Int, visible: () -> Boolean, modifier: Modifier) {
     if (best < Friend.entries.first().days) return
-    val loop = rememberInfiniteTransition(label = "friends")
-    val time = loop.animateFloat(0f, 1f, infiniteRepeatable(tween(24_000, easing = LinearEasing)), label = "friends")
+    val time = rememberLoop(24_000, visible)
     Canvas(modifier) {
         if (!visible()) return@Canvas
         val a = time.value * TAU
@@ -70,7 +69,7 @@ fun FriendsLayer(best: Int, visible: () -> Boolean, modifier: Modifier) {
         Friend.entries.filter { best >= it.days }.forEach { friend ->
             when (friend) {
                 // Walks to and fro along the rim of the pot.
-                Friend.LADYBIRD -> drawFriend(friend, at(0.14f * sin(a * 2), 0.245f), u * 0.026f, a, cos(a * 2) < 0)
+                Friend.LADYBIRD -> drawFriend(friend, at(0.13f * sin(a * 2), 0.205f), u * 0.026f, a, cos(a * 2) < 0)
                 Friend.BEE -> drawFriend(friend, at(0.3f * sin(a * 2), 0.46f + 0.07f * sin(a * 4)), u * 0.03f, a, cos(a * 2) < 0)
                 Friend.BUTTERFLY -> drawFriend(friend, at(-0.26f + 0.12f * sin(a * 3), 0.6f + 0.06f * cos(a * 2)), u * 0.036f, a, false)
                 Friend.BLUEBIRD -> drawFriend(friend, at(0.42f * cos(a), 0.8f + 0.04f * sin(a * 3)), u * 0.042f, a, sin(a) > 0)
@@ -88,28 +87,35 @@ private fun DrawScope.drawFirefly(at: Offset, r: Float, glow: Float) {
     drawCircle(Glow, r, at, alpha = 0.35f + 0.65f * glow)
 }
 
+/** A rounded body lit from the upper left. */
+private fun lit(color: Color, center: Offset, r: Float) =
+    Brush.radialGradient(0f to lerp(color, Color.White, 0.55f), 0.5f to color, 1f to lerp(color, Ink, 0.4f), center = center - Offset(r * 0.35f, r * 0.45f), radius = r * 1.6f)
+
 /** [r] is about half the creature's width; [flip] makes it face left. */
 private fun DrawScope.drawFriend(friend: Friend, at: Offset, r: Float, a: Float, flip: Boolean) = scale(if (flip) -1f else 1f, 1f, at) {
     val flap = 0.35f + 0.65f * abs(sin(a * 60))
     when (friend) {
         Friend.LADYBIRD -> {
-            drawCircle(Ink, r * 0.45f, at + Offset(r * 0.85f, -r * 0.4f))
-            drawArc(Red, 180f, 180f, true, at - Offset(r, r), Size(r * 2, r * 2))
+            drawCircle(lit(Ink, at + Offset(r * 0.85f, -r * 0.4f), r * 0.45f), r * 0.45f, at + Offset(r * 0.85f, -r * 0.4f))
+            drawArc(lit(Red, at - Offset(0f, r * 0.4f), r), 180f, 180f, true, at - Offset(r, r), Size(r * 2, r * 2))
             for ((x, y) in listOf(-0.45f to -0.35f, 0.1f to -0.65f, 0.4f to -0.25f)) drawCircle(Ink, r * 0.15f, at + Offset(r * x, r * y))
         }
         Friend.BEE -> {
             for (x in listOf(-0.35f, 0.15f)) drawOval(Color.White, at + Offset(r * x, -r * (0.4f + 1.1f * flap)), Size(r * 0.55f, r * 1.1f * flap), alpha = 0.85f)
-            drawOval(Marigold, at - Offset(r, r * 0.62f), Size(r * 2, r * 1.24f))
-            for (x in listOf(-0.45f, 0.05f)) drawRect(Ink, at + Offset(r * x, -r * 0.56f), Size(r * 0.24f, r * 1.12f))
+            val body = Path().apply { addOval(Rect(at - Offset(r, r * 0.62f), Size(r * 2, r * 1.24f))) }
+            drawPath(body, lit(Marigold, at, r))
+            clipPath(body) { for (x in listOf(-0.45f, 0.05f)) drawRect(Ink, at + Offset(r * x, -r * 0.62f), Size(r * 0.24f, r * 1.24f), alpha = 0.85f) }
             drawCircle(Ink, r * 0.12f, at + Offset(r * 0.66f, -r * 0.12f))
         }
         Friend.BUTTERFLY, Friend.GOLDEN -> {
             val wing = if (friend == Friend.GOLDEN) Marigold else Color(0xFFB79CF2)
             val spot = if (friend == Friend.GOLDEN) Color.White else Blossom
+            // Bright at the body, deeper towards the wing tips.
+            val shade = Brush.radialGradient(listOf(lerp(wing, Color.White, 0.6f), wing, lerp(wing, Ink, 0.25f)), at, r * 1.15f)
             for (side in listOf(-1, 1)) {
                 val w = r * flap
-                drawOval(wing, Offset(if (side < 0) at.x - w else at.x, at.y - r * 0.85f), Size(w, r))
-                drawOval(wing, Offset(if (side < 0) at.x - w * 0.75f else at.x, at.y), Size(w * 0.75f, r * 0.7f))
+                drawOval(shade, Offset(if (side < 0) at.x - w else at.x, at.y - r * 0.85f), Size(w, r))
+                drawOval(shade, Offset(if (side < 0) at.x - w * 0.75f else at.x, at.y), Size(w * 0.75f, r * 0.7f))
                 drawCircle(spot, w * 0.17f, Offset(at.x + side * w * 0.55f, at.y - r * 0.38f))
             }
             drawLine(Ink, at - Offset(0f, r * 0.55f), at + Offset(0f, r * 0.55f), r * 0.15f)
@@ -118,9 +124,9 @@ private fun DrawScope.drawFriend(friend: Friend, at: Offset, r: Float, a: Float,
             drawPath(Path().apply {
                 moveTo(at.x - r * 0.6f, at.y); lineTo(at.x - r * 1.5f, at.y - r * 0.4f); lineTo(at.x - r * 1.3f, at.y + r * 0.2f); close()
             }, BirdBlue)
-            drawOval(BirdBlue, at - Offset(r, r * 0.55f), Size(r * 1.8f, r * 1.1f))
+            drawOval(lit(BirdBlue, at, r), at - Offset(r, r * 0.55f), Size(r * 1.8f, r * 1.1f))
             drawOval(Color.White, at + Offset(-r * 0.45f, 0f), Size(r * 0.95f, r * 0.48f))
-            drawCircle(BirdBlue, r * 0.48f, at + Offset(r * 0.72f, -r * 0.42f))
+            drawCircle(lit(BirdBlue, at + Offset(r * 0.72f, -r * 0.42f), r * 0.48f), r * 0.48f, at + Offset(r * 0.72f, -r * 0.42f))
             drawPath(Path().apply {
                 moveTo(at.x + r * 1.1f, at.y - r * 0.55f); lineTo(at.x + r * 1.55f, at.y - r * 0.38f); lineTo(at.x + r * 1.1f, at.y - r * 0.25f); close()
             }, Marigold)
@@ -148,19 +154,21 @@ private fun DrawScope.drawFlame(center: Offset, r: Float, color: Color, core: Co
 
 /** The streak in the corner of the garden; opens the details. */
 @Composable
-fun StreakPill(streak: Int, label: String, onClick: () -> Unit) = Row(
-    Modifier.clip(CircleShape).background(Color.White).clickable(role = Role.Button, onClick = onClick)
+fun StreakPill(streak: Int, label: String, crest: Boolean = false, onClick: () -> Unit) = Row(
+    Modifier.clip(CircleShape).background(if (crest) Color(0xB80B1238) else Color.White)
+        .then(if (crest) Modifier.border(1.5.dp, Gold, CircleShape) else Modifier).clickable(role = Role.Button, onClick = onClick)
         .semantics(mergeDescendants = true) { contentDescription = label }
         .padding(start = 10.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
     Arrangement.spacedBy(6.dp), Alignment.CenterVertically,
 ) {
     val lit = streak > 0
-    Canvas(Modifier.size(24.dp)) { drawFlame(center, size.width * 0.46f, if (lit) Color(0xFFFF7A3D) else Color(0xFFC5D5DF), if (lit) Marigold else Color.White) }
-    Text("$streak", color = Ink, style = MaterialTheme.typography.titleLarge)
+    if (crest) Image(painterResource(R.drawable.fb_crest), null, Modifier.size(26.dp))
+    else Canvas(Modifier.size(24.dp)) { drawFlame(center, size.width * 0.46f, if (lit) Color(0xFFFF7A3D) else Color(0xFFC5D5DF), if (lit) Marigold else Color.White) }
+    Text("$streak", color = if (crest) Color.White else Ink, style = MaterialTheme.typography.titleLarge)
 }
 
 @Composable
-fun StreakSheet(days: List<CareDay>, today: Long, onClose: () -> Unit) = Sheet(onClose) {
+fun StreakSheet(days: List<CareDay>, today: Long, theme: Theme, onClose: () -> Unit) = Sheet(onClose) {
     val streak = careStreak(days)
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     val blank = MaterialTheme.colorScheme.surfaceContainerHighest
@@ -169,11 +177,14 @@ fun StreakSheet(days: List<CareDay>, today: Long, onClose: () -> Unit) = Sheet(o
         Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp),
         Arrangement.spacedBy(16.dp),
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Canvas(Modifier.size(56.dp)) { drawFlame(center, size.width * 0.44f, Color(0xFFFF7A3D), Marigold) }
+        Row(
+            Modifier.fillMaxWidth().background(Brush.linearGradient(if (theme == Theme.FOOTBALL) listOf(Color(0xFF7D123C), Color(0xFF1B2A6B)) else listOf(Color(0xFF1F4F6B), Color(0xFF17324D))), RoundedCornerShape(24.dp)).padding(18.dp),
+            Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
+        ) {
+            Canvas(Modifier.size(64.dp)) { drawFlame(center, size.width * 0.44f, Color(0xFFFF7A3D), Marigold) }
             Column {
-                Text("${streak.current}-day care streak", style = MaterialTheme.typography.headlineSmall)
-                Text("Best so far: ${streak.best}", color = quiet)
+                Text("${streak.current}-day care streak", color = Color.White, style = MaterialTheme.typography.headlineSmall)
+                Text("Best so far: ${streak.best}", color = Color.White)
             }
         }
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
@@ -200,6 +211,12 @@ fun StreakSheet(days: List<CareDay>, today: Long, onClose: () -> Unit) = Sheet(o
                 "Never take extra to catch up: it doesn't help the streak, and it may not be safe.",
             color = quiet,
         )
+        if (theme == Theme.FOOTBALL) {
+            Text("Your squad", style = MaterialTheme.typography.titleLarge)
+            Squad(streak.best)
+            Text("Players stay for good, even if a streak ends.", color = quiet)
+            return@Column
+        }
         Text("Garden friends", style = MaterialTheme.typography.titleLarge)
         Friend.entries.chunked(3).forEach { row ->
             Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {

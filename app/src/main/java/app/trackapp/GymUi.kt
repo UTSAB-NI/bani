@@ -4,10 +4,7 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -60,13 +57,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -85,7 +84,7 @@ import kotlinx.coroutines.launch
 
 // Weekly jobs that float in the gym like care tasks. Negative ids never meet a real item.
 private const val WEIGH_IN = -1L
-private const val PHOTOS = -2L
+const val PHOTOS = -2L
 
 /** Home page of an exercise journey: a character that gets fitter with every workout. */
 @Composable
@@ -110,6 +109,7 @@ fun GymPage(journey: Journey, visible: () -> Boolean, onCamera: (Long, Long) -> 
         journey.angles.firstOrNull { it.active && it.id !in shot }
     }
 
+    if (visible()) CourseNotice(journey.items, today)
     var show by remember { mutableStateOf<CareShow?>(null) }
     var weighing by rememberSaveable { mutableStateOf(false) }
     val showing = remember { Animatable(1f) }
@@ -150,23 +150,30 @@ fun GymPage(journey: Journey, visible: () -> Boolean, onCamera: (Long, Long) -> 
         weight?.let { Item(WEIGH_IN, tracker.id, "Weigh-in", ItemKind.CHECK, care = Care.WEIGHT) },
         if (journey.angles.any { it.active }) Item(PHOTOS, tracker.id, "Photo", ItemKind.CHECK, care = Care.PHOTO) else null,
     )
-    val open = jobs.filter { if (it.id == WEIGH_IN) weights.none { w -> w.day >= weekStart(today) } else nextAngle != null }.map { CareTask(it, 0) }
+    val tasks = remember(jobs, habits) { careTasks(jobs + habits) }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer)) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
             GymScene(
-                Look(level, weeks.unlocks), weeks.unlocks, body, { if (show?.task?.item?.id == workout.id) showing.value else 1f }, visible,
+                gymLook(level, weeks.unlocks), weeks.unlocks, body, { if (show?.task?.item?.id == workout.id) showing.value else 1f }, visible,
                 Modifier.fillMaxSize().semantics { contentDescription = "Your character, ${level.label}, ${log.size} workouts" },
             )
             show?.let { CareScene(it, { showing.value }, Modifier.fillMaxSize()) }
             CareTasks(
-                jobs + habits, open + openTasks(habits, masks, rememberMinute()),
+                tasks,
+                isOpen = {
+                    when (it.item.id) {
+                        WEIGH_IN -> weights.none { w -> w.day >= weekStart(today) }
+                        PHOTOS -> journey.photos.none { p -> p.live && p.day >= weekStart(today) }
+                        else -> it.isOpen(masks)
+                    }
+                },
                 onDone = { task ->
                     when (task.item.id) {
                         WEIGH_IN -> weighing = true
                         PHOTOS -> nextAngle?.let { onCamera(tracker.id, it.id) }
                         // Read live state: a fast second tap must not replay the scene.
-                        else -> if (show?.task?.item?.id != task.item.id) tick(task.item, task.slot, "${task.item.name} done.")
+                        else -> if (show?.task?.let { it.item.id == task.item.id && it.slot == task.slot } != true) tick(task.item, task.slot, "${task.item.name} done.")
                     }
                 },
                 week = { if (it.id < 0) "this week" else if (it.weekly == 0) null else "${weekCount(today, journey.entries.tickedDays(it.id))} of ${it.weekly}" },
@@ -194,7 +201,7 @@ fun GymPage(journey: Journey, visible: () -> Boolean, onCamera: (Long, Long) -> 
                 Spacer(Modifier.height(12.dp))
                 val now = show
                 Bubble(
-                    now?.line ?: gymLine(
+                    now?.line ?: visitLine(journey.visits, today, ::timeText) ?: gymLine(
                         today - tracker.startDay, log.size, weekDone, goal, doneToday, (7 - (today - weekStart(today))).toInt(),
                         backupDue = journey.photos.size >= 10 && remember(journey) { Backup.isDue(context) },
                     ),
@@ -250,13 +257,16 @@ fun GymPage(journey: Journey, visible: () -> Boolean, onCamera: (Long, Long) -> 
 
 @Composable
 private fun GymScene(look: Look, unlocks: Set<Unlock>, body: Body, progress: () -> Float, visible: () -> Boolean, modifier: Modifier) {
-    val loop = rememberInfiniteTransition(label = "breath")
-    val time = loop.animateFloat(0f, 1f, infiniteRepeatable(tween(12_000, easing = LinearEasing)), label = "time")
+    val time = rememberLoop(12_000, visible, fast = { progress() < 1f })
     val fit = animateFloatAsState(body.fit, tween(1600, easing = FastOutSlowInEasing), label = "fit")
     val size = animateFloatAsState(body.size, tween(1600, easing = FastOutSlowInEasing), label = "size")
+    val room = ImageBitmap.imageResource(gymRoom(unlocks))
     Box(modifier) {
         // The room never moves, so it is drawn once into its own texture.
-        Canvas(Modifier.fillMaxSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }) { drawGymRoom(unlocks) }
+        Canvas(Modifier.fillMaxSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }) {
+            drawGymRoom(room)
+            drawTitleShade(night = true)
+        }
         Canvas(Modifier.fillMaxSize().graphicsLayer {}) {
             val now = if (visible()) time.value else 0f
             val p = progress()
@@ -352,7 +362,7 @@ fun GymPathScreen(journey: Journey, today: Long, onBack: () -> Unit) {
                             val s = size.height / 300f
                             withTransform({ translate(size.width / 2 - 100 * s, 0f); scale(s, s, Offset.Zero) }) {
                                 val shape = if (journey.tracker.goal == Goal.BUILD) buildSize(level.fit) else level.size
-                                drawPerson(Look(level, if (level == Level.STARTER) emptySet() else setOf(Unlock.SHOES)), level.fit, shape)
+                                drawPerson(gymLook(level, if (level == Level.STARTER) emptySet() else setOf(Unlock.SHOES)), level.fit, shape)
                             }
                         }
                         Text(level.label, style = MaterialTheme.typography.titleMedium)
@@ -384,11 +394,12 @@ private fun UnlockCard(unlock: Unlock, earned: Boolean, modifier: Modifier) = Co
     val level = if (unlock == Unlock.GOLD) Level.LEGEND else Level.STRONG
     val (zoom, focus) = when (unlock) {
         Unlock.SHOES -> 3f to Offset(180f, 452f)
-        Unlock.RACK -> 2.1f to Offset(270f, 365f)
+        Unlock.RACK -> 2.1f to Offset(276f, 370f)
         Unlock.DOG -> 2.3f to Offset(130f, 440f)
         Unlock.GOLD -> 1.3f to Offset(180f, 320f)
         else -> 1f to Offset(180f, 340f)
     }
+    val room = ImageBitmap.imageResource(gymRoom(setOf(unlock)))
     Canvas(Modifier.fillMaxWidth().aspectRatio(1.25f).clip(RoundedCornerShape(22.dp)).alpha(if (earned) 1f else 0.35f)) {
         val board = size.width * GYM_H / GYM_W
         withTransform({
@@ -396,8 +407,8 @@ private fun UnlockCard(unlock: Unlock, earned: Boolean, modifier: Modifier) = Co
             translate(size.width / 2 / zoom - focus.x * size.width / GYM_W, size.height / 2 / zoom - focus.y * size.width / GYM_W)
         }) {
             inset(0f, 0f, 0f, size.height - board) {
-                drawGymRoom(setOf(unlock))
-                drawGymCast(Look(level, setOf(unlock)), setOf(unlock), level.fit, level.size)
+                drawGymRoom(room)
+                drawGymCast(gymLook(level, setOf(unlock)), setOf(unlock), level.fit, level.size)
             }
         }
     }

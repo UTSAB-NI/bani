@@ -28,6 +28,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
@@ -63,7 +65,7 @@ fun ChartsScreen(trackerId: Long, onBack: () -> Unit) {
     val journey by LocalContext.current.app.journey(trackerId).collectAsStateWithLifecycle()
     val today = rememberToday()
     var range by rememberSaveable { mutableIntStateOf(90) }
-    Scaffold(topBar = { TopAppBar(title = { Text("Charts") }, navigationIcon = { BackButton(onBack) }) }) { inner ->
+    Scaffold(topBar = { TopAppBar(title = { Text("Stats") }, navigationIcon = { BackButton(onBack) }) }) { inner ->
         val j = journey ?: return@Scaffold
         val from = today - range
         val numbers = remember(j, from) {
@@ -79,14 +81,15 @@ fun ChartsScreen(trackerId: Long, onBack: () -> Unit) {
             }
         }
         Column(
-            Modifier.fillMaxSize().padding(inner).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 32.dp),
-            Arrangement.spacedBy(20.dp),
+            Modifier.fillMaxSize().padding(inner).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 32.dp),
+            Arrangement.spacedBy(16.dp),
         ) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(30 to "30 days", 90 to "90 days", 365 to "Year", 36_500 to "All").forEach { (days, label) ->
                     FilterChip(range == days, { range = days }, { Text(label) })
                 }
             }
+            CareStats(j, from, today)
             if (numbers.isEmpty() && lifts.isEmpty()) Text(
                 if (j.items.none { it.kind == ItemKind.NUMBER }) "Nothing to chart yet. Add a number, such as Weight (kg), with the pencil on the home page."
                 else "Nothing logged in this time. Log numbers in Today and they appear here.",
@@ -95,13 +98,14 @@ fun ChartsScreen(trackerId: Long, onBack: () -> Unit) {
                 LineChart(item.name, points, goal = j.tracker.target.takeIf { item.care == Care.WEIGHT && j.tracker.goal == Goal.LOSE })
             }
             lifts.forEach { (name, points) -> LineChart(name, points) }
+            ReportPanel(j, from, today)
         }
     }
 }
 
 /** One line over time. Tap or drag to read any day; otherwise the newest value shows. */
 @Composable
-private fun LineChart(title: String, points: List<Point>, goal: Double? = null) = Column {
+private fun LineChart(title: String, points: List<Point>, goal: Double? = null) = Panel(gap = 0.dp) {
     var picked by remember(points) { mutableStateOf<Point?>(null) }
     val colors = MaterialTheme.colorScheme
     val small = MaterialTheme.typography.labelSmall.copy(color = colors.onSurfaceVariant)
@@ -155,9 +159,13 @@ private fun LineChart(title: String, points: List<Point>, goal: Double? = null) 
             drawText(text, topLeft = Offset(right - text.size.width, y(goal) - text.size.height - 2.dp.toPx()))
         }
         val path = Path().apply { points.forEachIndexed { i, p -> if (i == 0) moveTo(x(p.day), y(p.value)) else lineTo(x(p.day), y(p.value)) } }
+        if (points.size > 1) drawPath(
+            Path().apply { addPath(path); lineTo(x(points.last().day), bottom); lineTo(left, bottom); close() },
+            Brush.verticalGradient(listOf(colors.primary.copy(alpha = 0.26f), Color.Transparent), top, bottom),
+        )
         drawPath(path, colors.primary, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
         if (picked != null) drawLine(colors.onSurfaceVariant, Offset(x(shown.day), top), Offset(x(shown.day), bottom), 1.dp.toPx())
-        drawCircle(colors.surface, 7.dp.toPx(), Offset(x(shown.day), y(shown.value)))
+        drawCircle(colors.surfaceContainer, 7.dp.toPx(), Offset(x(shown.day), y(shown.value)))
         drawCircle(colors.primary, 5.dp.toPx(), Offset(x(shown.day), y(shown.value)))
         val start = pen.measure(dayText(first), small)
         drawText(start, topLeft = Offset(left, size.height - start.size.height))

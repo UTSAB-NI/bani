@@ -32,6 +32,16 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- The launcher opens this one, so it must be exported. It only stores which journey a widget shows. -->
+        <activity
+            android:name=".WidgetSetup"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:screenOrientation="portrait">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
         <receiver
             android:name=".ReminderReceiver"
             android:exported="false">

@@ -2,14 +2,17 @@ package app.trackapp
 
 import android.widget.Toast
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
@@ -42,8 +46,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -51,16 +58,21 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import java.io.File
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** Two photos of the same angle next to each other, or all of them in a row as a film. */
+private enum class View(val label: String) { SIDES("Side by side"), FLIP("Flip"), FILM("Time-lapse"), MONTHS("Months") }
+
+/** Two photos of the same angle, next to each other or flipped in one spot, or all of them as a film. */
 @Composable
-fun CompareScreen(trackerId: Long, onBack: () -> Unit) {
+fun CompareScreen(trackerId: Long, onBack: () -> Unit, onPhoto: (Long) -> Unit) {
     val app = LocalContext.current.app
     val live by app.journey(trackerId).collectAsStateWithLifecycle()
-    var film by rememberSaveable { mutableStateOf(false) }
+    var view by rememberSaveable { mutableStateOf(View.SIDES) }
     var chosen by rememberSaveable { mutableStateOf<Long?>(null) }
     Scaffold(topBar = { TopAppBar(title = { Text("Compare") }, navigationIcon = { BackButton(onBack) }) }) { inner ->
         val j = live ?: return@Scaffold
@@ -77,24 +89,46 @@ fun CompareScreen(trackerId: Long, onBack: () -> Unit) {
                 Text("This needs photos of the same angle from two different days.")
                 return@Column
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(!film, { film = false }, { Text("Side by side") })
-                FilterChip(film, { film = true }, { Text("Time-lapse") })
+            Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+                View.entries.forEach { FilterChip(view == it, { view = it }, { Text(it.label) }) }
             }
-            key(angle?.id) { if (film) Film(photos, j.tracker) else BeforeAfter(photos, j.tracker) }
+            key(angle?.id) { if (view == View.FILM) Film(photos, j.tracker) else if (view == View.MONTHS) Months(photos, onPhoto) else BeforeAfter(photos, j.tracker, flip = view == View.FLIP) }
         }
     }
 }
 
+/** The first photo of every month, oldest first: slow change shows better in big steps. */
 @Composable
-private fun BeforeAfter(photos: List<Photo>, tracker: Tracker) {
+private fun Months(photos: List<Photo>, onPhoto: (Long) -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val app = LocalContext.current.app
+    val firsts = remember(photos) { photos.distinctBy { YearMonth.from(LocalDate.ofEpochDay(it.day)) } }
+    firsts.chunked(3).forEach { row ->
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            row.forEach { photo ->
+                Column(Modifier.weight(1f)) {
+                    AsyncImage(
+                        app.photos.file(photo), "Open photo, ${dayText(photo.day)}",
+                        Modifier.fillMaxWidth().aspectRatio(3f / 4f).clip(MaterialTheme.shapes.small).clickable { onPhoto(photo.id) }, contentScale = ContentScale.Crop,
+                    )
+                    Text(LocalDate.ofEpochDay(photo.day).format(DateTimeFormatter.ofPattern("MMM yyyy")), style = MaterialTheme.typography.labelLarge)
+                }
+            }
+            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+        }
+    }
+    Text("The first photo of each month." + if (firsts.size == 1) " The next one appears next month." else "", color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable
+private fun ColumnScope.BeforeAfter(photos: List<Photo>, tracker: Tracker, flip: Boolean) {
     val app = LocalContext.current.app
     var before by rememberSaveable { mutableStateOf(photos.first().id) }
     var after by rememberSaveable { mutableStateOf(photos.last().id) }
     var changing by rememberSaveable { mutableIntStateOf(1) }
     val shown = listOf(photos.firstOrNull { it.id == before } ?: photos.first(), photos.firstOrNull { it.id == after } ?: photos.last())
     val mark = MaterialTheme.colorScheme.primary
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    if (flip) Flip(shown, tracker, changing) { changing = it }
+    else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         shown.forEachIndexed { side, photo ->
             Column(Modifier.weight(1f)) {
                 AsyncImage(
@@ -110,7 +144,7 @@ private fun BeforeAfter(photos: List<Photo>, tracker: Tracker) {
         }
     }
     val apart = shown[1].day - shown[0].day
-    Text(if (apart == 0L) "The same day" else "${kotlin.math.abs(apart)} ${if (kotlin.math.abs(apart) == 1L) "day" else "days"} apart. Tap a side, then pick its photo below.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text(if (apart == 0L) "The same day" else "${kotlin.math.abs(apart)} ${if (kotlin.math.abs(apart) == 1L) "day" else "days"} apart. " + if (flip) "Hold the photo to peek at the other. Pick one below to replace it." else "Tap a side, then pick its photo below.", color = MaterialTheme.colorScheme.onSurfaceVariant)
     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         items(photos, key = { it.id }) { photo ->
             AsyncImage(
@@ -122,6 +156,32 @@ private fun BeforeAfter(photos: List<Photo>, tracker: Tracker) {
             )
         }
     }
+}
+
+/** Both photos lie on top of each other, already loaded, so switching is instant and nothing moves but the change. */
+@Composable
+private fun ColumnScope.Flip(pair: List<Photo>, tracker: Tracker, side: Int, onSide: (Int) -> Unit) {
+    val app = LocalContext.current.app
+    var held by remember { mutableStateOf(false) }
+    val seen = if (held) 1 - side else side
+    val names = listOf("Before", "After")
+    Box(
+        Modifier.align(Alignment.CenterHorizontally).fillMaxWidth(0.76f).aspectRatio(3f / 4f).clip(MaterialTheme.shapes.small)
+            .pointerInput(Unit) { detectTapGestures(onPress = { held = true; tryAwaitRelease(); held = false }) },
+    ) {
+        pair.forEachIndexed { i, photo ->
+            AsyncImage(
+                app.photos.file(photo), if (i == seen) "${names[i]}, ${dayText(photo.day)}" else null,
+                Modifier.fillMaxSize().graphicsLayer { alpha = if (i == seen) 1f else 0f }, contentScale = ContentScale.Crop,
+            )
+        }
+        Text(
+            names[seen], Modifier.padding(10.dp).background(Color.White, CircleShape).padding(horizontal = 14.dp, vertical = 4.dp),
+            color = Ink, style = MaterialTheme.typography.titleMedium,
+        )
+    }
+    Text("${dayText(pair[seen].day)}, ${journeyLabel(tracker.startDay, pair[seen].day).lowercase()}", style = MaterialTheme.typography.titleMedium)
+    GameButton("Show ${names[1 - side].lowercase()}", { onSide(1 - side) }, Modifier.fillMaxWidth())
 }
 
 @Composable

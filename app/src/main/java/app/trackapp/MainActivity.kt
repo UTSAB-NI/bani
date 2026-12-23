@@ -1,22 +1,51 @@
 package app.trackapp
 
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 
+private const val EXTRA_JOURNEY = "journey"
+
+/** The journey a tapped notification or widget row belongs to, until the home screen shows it. */
+var journeyToOpen by mutableStateOf<Long?>(null)
+
+/** Opens the app at one journey, or where it was if [trackerId] is 0. */
+fun openApp(context: Context, trackerId: Long): PendingIntent = PendingIntent.getActivity(
+    context, trackerId.toInt(),
+    Intent(context, MainActivity::class.java).putExtra(EXTRA_JOURNEY, trackerId).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+)
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (savedInstanceState == null) read(intent)
         setContent { TrackTheme { Surface { Locked { Nav() } } } }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        read(intent)
+    }
+
+    private fun read(intent: Intent) {
+        intent.getLongExtra(EXTRA_JOURNEY, 0).takeIf { it > 0 }?.let { journeyToOpen = it }
     }
 }
 
@@ -25,6 +54,7 @@ private fun Nav() {
     val nav = rememberNavController()
     // Ignores the second of two fast taps, which would otherwise pop the garden and leave a blank screen.
     fun back() { if (nav.previousBackStackEntry != null) nav.popBackStack() }
+    LaunchedEffect(journeyToOpen) { if (journeyToOpen != null) nav.popBackStack("garden", inclusive = false) }
     fun open(route: String) = nav.navigate(route) { launchSingleTop = true }
     fun id(name: String) = navArgument(name) { type = NavType.LongType }
     NavHost(
@@ -44,10 +74,13 @@ private fun Nav() {
             val trackerId = entry.arguments!!.getLong("id")
             AlbumScreen(trackerId, onBack = ::back, onPhoto = { open("photo/$trackerId/$it") }, onCompare = { open("compare/$trackerId") })
         }
-        composable("compare/{id}", listOf(id("id"))) { entry -> CompareScreen(entry.arguments!!.getLong("id"), ::back) }
+        composable("compare/{id}", listOf(id("id"))) { entry ->
+            val trackerId = entry.arguments!!.getLong("id")
+            CompareScreen(trackerId, ::back, onPhoto = { open("photo/$trackerId/$it") })
+        }
         composable("charts/{id}", listOf(id("id"))) { entry -> ChartsScreen(entry.arguments!!.getLong("id"), ::back) }
         composable("path/{id}", listOf(id("id"))) { entry ->
-            PathScreen(entry.arguments!!.getLong("id"), onBack = ::back)
+            PathScreen(entry.arguments!!.getLong("id"), onBack = ::back, onPreview = { open("preview") })
         }
         composable("log/{id}", listOf(id("id"))) { entry ->
             val trackerId = entry.arguments!!.getLong("id")
@@ -60,6 +93,7 @@ private fun Nav() {
         composable("edit/{id}", listOf(id("id"))) { entry ->
             EditScreen(entry.arguments!!.getLong("id"), ::back, onBackup = { open("backup") })
         }
+        composable("preview") { PreviewScreen(::back) }
         composable("backup") { BackupScreen(::back) }
         composable("camera/{id}/{angle}", listOf(id("id"), id("angle"))) { entry ->
             CameraScreen(
