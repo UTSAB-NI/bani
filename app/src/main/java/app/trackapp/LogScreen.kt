@@ -28,7 +28,9 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -81,10 +83,11 @@ fun LogScreen(trackerId: Long, onBack: () -> Unit, onHistory: () -> Unit) {
                             when { all == 0 -> "No care due today"; left == 0 -> "All care done"; else -> "$left left today" },
                             style = MaterialTheme.typography.titleLarge,
                         )
-                        Text("Today locks at midnight. What is not ticked by then stays missed.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Tick today's care until ${timeText(LATE_TICKS)} tomorrow. After that it stays missed.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
+            YesterdayPanel(j.items, entries, today)
             if (items.isEmpty()) Text("To log medicines or numbers, add them with the pencil on the home page.")
             // Tasks not due today stay at the end, because they can still be done early.
             items.filter { it.kind == ItemKind.CHECK }.sortedBy { it.due(day, entries.tickedDays(it.id)) == Due.NO }.forEach { item ->
@@ -224,4 +227,40 @@ private fun NumberField(item: Item, day: Long, entries: List<Entry>) {
         },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
     )
+}
+
+/** Yesterday's open care, for a few hours after midnight. A task ticked here stays in view, so a slip can be undone. */
+@Composable
+private fun YesterdayPanel(items: List<Item>, entries: List<Entry>, today: Long) {
+    val app = LocalContext.current.app
+    val day = today - 1
+    val masks = entries.masksOn(day)
+    val touched = remember(today) { mutableStateListOf<Pair<Long, Int>>() }
+    val tasks = lateTasks(items, entries, today, rememberMinute(), optional = true)
+        .filter { it.isOpen(masks) || (it.item.id to it.slot) in touched }
+    if (tasks.isEmpty()) return
+    Panel {
+        Text("Yesterday", style = MaterialTheme.typography.titleLarge)
+        Text(
+            "Did it but forgot to tick? You can until ${timeText(LATE_TICKS)}. Never take a dose now to catch up.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        tasks.forEach { task ->
+            val done = !task.isOpen(masks)
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(MaterialTheme.shapes.small).toggleable(done, role = Role.Checkbox) { on ->
+                    touched += task.item.id to task.slot
+                    app.scope.launch { app.dao.setDone(task.item.id, day, task.slot, on) }
+                },
+                Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+            ) {
+                CareIcon(task.item.care, Modifier.size(44.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(task.item.name, style = MaterialTheme.typography.titleMedium)
+                    task.at?.let { Text(timeText(it), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                }
+                Tick(done, Modifier.padding(end = 4.dp))
+            }
+        }
+    }
 }

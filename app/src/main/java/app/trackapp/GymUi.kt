@@ -200,13 +200,15 @@ fun GymPage(journey: Journey, visible: () -> Boolean, onCamera: (Long, Long) -> 
                 )
                 Spacer(Modifier.height(12.dp))
                 val now = show
+                val late = lateLine(journey.items, journey.entries, today, rememberMinute())
                 Bubble(
-                    now?.line ?: visitLine(journey.visits, today, ::timeText) ?: gymLine(
+                    now?.line ?: late ?: visitLine(journey.visits, today, ::timeText) ?: gymLine(
                         today - tracker.startDay, log.size, weekDone, goal, doneToday, (7 - (today - weekStart(today))).toInt(),
                         backupDue = journey.photos.size >= 10 && remember(journey) { Backup.isDue(context) },
                     ),
-                    action = if (now == null) null else "Undo",
+                    action = if (now != null) "Undo" else if (late != null) "Open" else null,
                 ) {
+                    if (show == null) onOpen("log/${tracker.id}")
                     show?.let { undone ->
                         show = null
                         app.scope.launch { app.dao.setDone(undone.task.item.id, today, undone.task.slot, false) }

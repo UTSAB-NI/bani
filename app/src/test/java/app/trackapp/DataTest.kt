@@ -104,6 +104,31 @@ class DataTest {
         assertFalse(isDeleted("Bad Request: chat not found"))
     }
 
+    @Test fun yesterdayCanBeTickedUntilThree() {
+        val monday = LocalDate.of(2026, 12, 21).toEpochDay()
+        val twice = Item(id = 1, trackerId = 1, name = "Minoxidil", kind = ItemKind.CHECK, times = "480,1260")
+        val wash = Item(id = 2, trackerId = 1, name = "Shampoo", kind = ItemKind.CHECK, weekly = 2)
+        val new = Item(id = 3, trackerId = 1, name = "Vitamin D", kind = ItemKind.CHECK)
+        val ended = new.copy(id = 4, endsOn = monday)
+        val items = listOf(twice, wash, new, ended)
+        val before = listOf(Entry(1, monday, 3.0), Entry(1, monday + 2, 1.0), Entry(2, monday - 7, 1.0), Entry(4, monday, 1.0))
+        val today = monday + 3
+        fun open(minute: Int, entries: List<Entry> = before) = lateTasks(items, entries, today, minute).filter { it.isOpen(entries.masksOn(today - 1)) }
+        // Only the evening dose: the new item has no tick yet, the ended one is over, and the wash could still wait.
+        assertEquals(listOf(1L to 1), open(0).map { it.item.id to it.slot })
+        assertEquals(1, open(LATE_TICKS - 1).size)
+        assertEquals(0, open(LATE_TICKS).size)
+        assertEquals("1 task not ticked yesterday.", lateLine(items, before, today, 9))
+        assertTrue(lateTasks(items, before, today, 9, optional = true).any { it.item.id == 2L })
+        // The late tick mends the streak.
+        val after = before.filterNot { it.day == today - 1 } + Entry(1, today - 1, 3.0)
+        assertNull(lateLine(items, after, today, 9))
+        assertEquals(CareDay.MISSED, careDays(listOf(twice), before, today)[2])
+        assertEquals(CareDay.KEPT, careDays(listOf(twice), after, today)[2])
+        // On Monday the wash that had to be done by Sunday is offered too.
+        assertTrue(lateTasks(items, before, monday + 7, 9).any { it.item.id == 2L })
+    }
+
     @Test fun backupWaitsUntilItIsDue() {
         val now = LocalDateTime.of(2026, 12, 31, 23, 0)
         val today = now.toLocalDate().toEpochDay()

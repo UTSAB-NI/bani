@@ -59,7 +59,7 @@ To update, install the newer APK over the old one. Your data stays. Do not unins
 - Symptoms to pick from a list, and appointments with reminders.
 - A PDF report for your doctor with all of this, and photos and notes if you want.
 - A home screen widget for each journey shows its scene, streak and what is left today, with buttons to tick each task. A second tap confirms. The buttons show medicine names, so anyone who sees your home screen can read them.
-- Each day locks at midnight, so the history stays honest. Notes can still be edited.
+- Each day locks at 3 AM the next morning, so a dose taken before bed can still be ticked and the history stays honest. Notes can still be edited.
 
 ## Privacy
 

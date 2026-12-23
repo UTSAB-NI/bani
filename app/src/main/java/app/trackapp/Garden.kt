@@ -158,6 +158,7 @@ private fun JourneyPage(
     val nextUp = angles.firstOrNull { it.id !in doneToday }
     val elapsed = today - tracker.startDay
     val minute = rememberMinute()
+    val late = remember(journey, today, minute < LATE_TICKS) { lateLine(journey.items, journey.entries, today, minute) }
     val doneMasks = remember(journey, today) { journey.entries.filter { it.day == today }.associate { it.itemId to it.value.toInt() } }
     val dueBy = remember(journey, today) {
         journey.items.filter { it.active && it.kind == ItemKind.CHECK }
@@ -323,11 +324,11 @@ private fun JourneyPage(
                     Text(journeyLabel(tracker.startDay, today), color = sky.text, style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(12.dp))
                     Bubble(
-                        show?.line ?: news ?: visitLine(journey.visits, today, ::timeText) ?: potLine(
+                        show?.line ?: late ?: news ?: visitLine(journey.visits, today, ::timeText) ?: potLine(
                             tracker.kind, elapsed, doneToday.size, angles.size, today in days,
                             backupDue = photos.size >= 10 && remember(journey) { Backup.isDue(context) },
                         ),
-                        action = if (show == null) null else "Undo", ::undo,
+                        action = if (show != null) "Undo" else if (late != null) "Open" else null, { if (show != null) undo() else onOpen("log/${tracker.id}") },
                     )
                 }
             }
@@ -335,11 +336,11 @@ private fun JourneyPage(
         if (football) {
             val season = seasons.last()
             Scoreboard(
-                show?.line ?: news ?: visitLine(journey.visits, today, ::timeText) ?: matchLine(
+                show?.line ?: late ?: news ?: visitLine(journey.visits, today, ::timeText) ?: matchLine(
                     openDoses(mustToday, doneMasks), angles.size - doneToday.size, today in days, today in wins,
                     backupDue = photos.size >= 10 && remember(journey) { Backup.isDue(context) },
                 ),
-                "Day ${season.day}", "Season ${season.number}, matchday ${season.day}", if (show == null) null else "Undo", ::undo,
+                "Day ${season.day}", "Season ${season.number}, matchday ${season.day}", if (show != null) "Undo" else if (late != null) "Open" else null, { if (show != null) undo() else onOpen("log/${tracker.id}") },
             )
         }
         Column(

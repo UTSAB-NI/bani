@@ -226,6 +226,33 @@ fun careDays(items: List<Item>, entries: List<Entry>, today: Long): List<CareDay
     }
 }
 
+/** Until this many minutes after midnight, yesterday's care can still be ticked, for a dose taken just before bed. */
+const val LATE_TICKS = 180
+
+/**
+ * Yesterday's tasks while they can still be ticked, done ones included. Like the streak, an item counts from its own first
+ * tick. [optional] adds weekly goals that did not have to be done yesterday but may have been.
+ */
+fun lateTasks(items: List<Item>, entries: List<Entry>, today: Long, minute: Int, optional: Boolean = false): List<CareTask> {
+    if (minute >= LATE_TICKS) return emptyList()
+    val day = today - 1
+    return careTasks(items.filter { it.active && it.kind == ItemKind.CHECK && !it.isFinished(day) }.mapNotNull { item ->
+        val ticked = entries.tickedDays(item.id)
+        val then = item.byDay()(day)
+        val due = then.due(day, ticked)
+        then.takeIf { ticked.any { it <= day } && (due == Due.YES || optional && due == Due.OPTIONAL) }
+    })
+}
+
+fun List<Entry>.masksOn(day: Long): Map<Long, Int> = filter { it.day == day }.associate { it.itemId to it.value.toInt() }
+
+/** What the home page says while yesterday has open tasks, or null. */
+fun lateLine(items: List<Item>, entries: List<Entry>, today: Long, minute: Int): String? {
+    val masks = entries.masksOn(today - 1)
+    val left = lateTasks(items, entries, today, minute).count { it.isOpen(masks) }
+    return if (left == 0) null else "${counted(left, "task")} not ticked yesterday."
+}
+
 class CareStreak(val current: Int, val best: Int)
 
 /** Counts kept days. One miss in any seven days is forgiven; a second one starts the count again. */

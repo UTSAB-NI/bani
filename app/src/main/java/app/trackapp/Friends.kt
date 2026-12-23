@@ -207,7 +207,7 @@ fun StreakSheet(days: List<CareDay>, today: Long, theme: Theme, onClose: () -> U
             }
         }
         Text(
-            "A day counts when every task due that day is done. A times-a-week goal is checked on Sunday. One missed day a week is forgiven, and each day locks at midnight. " +
+            "A day counts when every task due that day is done. A times-a-week goal is checked on Sunday. One missed day a week is forgiven, and each day locks at ${timeText(LATE_TICKS)} the next morning. " +
                 "Never take extra to catch up: it doesn't help the streak, and it may not be safe.",
             color = quiet,
         )

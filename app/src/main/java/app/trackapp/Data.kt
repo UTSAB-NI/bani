@@ -302,10 +302,11 @@ interface TrackDao {
         val old = entry(itemId, day)
         val before = old?.value?.toInt() ?: 0
         val after = if (done) before or (1 shl slot) else before and (1 shl slot).inv()
-        val now = LocalTime.now().let { it.hour * 60 + it.minute }
+        // A late tick for yesterday gets no time, because the time now belongs to today.
+        val now = LocalTime.now().let { it.hour * 60 + it.minute }.takeIf { done && day == LocalDate.now().toEpochDay() }
         useStock(itemId, after.countOneBits() - before.countOneBits())
         if (after == 0) clearEntry(itemId, day)
-        else if (after != before) put(Entry(itemId, day, after.toDouble(), withDoneMinute(old?.doneAt.orEmpty(), slot, now.takeIf { done }), item.weekly))
+        else if (after != before) put(Entry(itemId, day, after.toDouble(), withDoneMinute(old?.doneAt.orEmpty(), slot, now), item.weekly))
     }
 
     @Query("UPDATE Tracker SET remindEvery = :minutes WHERE id = :id")
