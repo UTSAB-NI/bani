@@ -6,9 +6,13 @@ Bani (बानी, Nepali for "habit") is an Android app that helps you keep up
 
 It was made for hair treatment, and also works for exercise or anything else you want to follow over time.
 
-| Garden | Gym | Today | History | Garden friends |
-|---|---|---|---|---|
-| ![Garden with a young tree and floating care tasks](docs/garden.png) | ![Gym with a character, a training dog and a Finish workout button](docs/gym.png) | ![Today's checklist](docs/today.png) | ![Calendar of past days](docs/history.png) | ![Care streak and garden friends](docs/friends.png) |
+| Garden | Football | Gym | Widgets |
+|---|---|---|---|
+| ![Garden with a young tree and floating care tasks](docs/garden.png) | ![Stadium at night with a player, the squad and floating care tasks](docs/stadium.png) | ![Gym with a character, a dog and a Finish workout button](docs/gym.png) | ![Two home screen widgets with buttons to tick each dose](docs/widget.png) |
+
+| Today | History | Stats | Care streak |
+|---|---|---|---|
+| ![Today's checklist](docs/today.png) | ![Calendar of past days](docs/history.png) | ![How regularly each medicine was taken, and the doctor report](docs/stats.png) | ![Care streak and garden friends](docs/friends.png) |
 
 The screenshots use made-up data.
 
