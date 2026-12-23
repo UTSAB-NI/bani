@@ -480,6 +480,7 @@ class TrackApp : Application(), SingletonImageLoader.Factory {
         // Unreviewed camera shots left by a crash. A fresh one may still be waiting for "Keep".
         cacheDir.listFiles { f -> f.name.startsWith("shot") && f.lastModified() < System.currentTimeMillis() - 86_400_000 }?.forEach { it.delete() }
         scope.launch { Reminders.scheduleAll(this@TrackApp) }
+        Copy.entries.forEach { AutoBackup.plan(this, it, onlyIfGone = true) }
         scope.launch {
             db.invalidationTracker.createFlow("Tracker", "Angle", "Photo", "Item", "Entry").collect {
                 delay(400) // one refresh for a burst of writes

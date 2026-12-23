@@ -63,9 +63,13 @@ To update, install the newer APK over the old one. Your data stays. Do not unins
 
 ## Privacy
 
-Everything stays on the phone, unless you share a photo or report, or save a video to the gallery. Bani has no account and no internet permission, and its data is excluded from Android's cloud backup.
+Everything stays on the phone, unless you share a photo or report, save a video to the gallery, or turn on a backup. Bani has no account, and its data is excluded from Android's cloud backup. It uses the internet only for the Telegram copy, which is off until you set it up.
 
-That also means nothing is saved elsewhere for you. Use **Edit journey > Backup and restore** to save a ZIP file of all data and photos. The ZIP is not encrypted, so keep it somewhere private.
+That also means nothing is saved elsewhere for you. **Edit journey > Backup and restore** has three ways to keep a copy. None of them is encrypted, so keep the files somewhere private.
+
+- **Back up now** makes every copy you have set up below. With none set up, it saves one ZIP file with all data and photos where you choose.
+- **Automatic backup** saves the same ZIP to a folder every 7, 15 or 30 days while the phone is charging, and keeps the last 2. If nothing changed since the last one, no new file is made.
+- **Telegram copy** sends your records and new photos to your own group through your own bot, on Wi-Fi while charging. Each file holds different photos, so keep them all. If one was deleted, the next backup sends its photos again. To restore, download every file and select them together. Bot chats are not end-to-end encrypted. The bot token stays on the phone and is not part of any backup.
 
 An optional lock asks for your fingerprint, face or PIN. It hides the screens; it does not encrypt the files.
 
@@ -104,7 +108,7 @@ Kotlin, Jetpack Compose, Room, CameraX and Coil, in one module. Everything is in
 | `LogScreen.kt`, `HistoryScreen.kt`, `PathScreen.kt`, `EditScreen.kt`, `Charts.kt` | The other screens |
 | `Report.kt`, `Visits.kt` | Medicine statistics, the PDF report, and appointments |
 | `Widget.kt`, `WidgetArt.kt`, `WidgetSetup.kt` | The home screen widget |
-| `Backup.kt`, `Lock.kt` | Export and restore, app lock |
+| `Backup.kt`, `AutoBackup.kt`, `Telegram.kt`, `BackupProgress.kt`, `Lock.kt` | Export and restore, automatic copies, app lock |
 
 When you change a database entity, raise `DB_VERSION`, add an `AutoMigration`, and commit the new file in `app/schemas`.
 

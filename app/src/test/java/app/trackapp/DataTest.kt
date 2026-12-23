@@ -1,13 +1,14 @@
 package app.trackapp
 
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
-import org.junit.Test
 import java.io.File
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
 
 class DataTest {
     @Test fun journeyLabelCountsFromStartDay() {
@@ -81,6 +82,35 @@ class DataTest {
         val now = LocalDateTime.of(2026, 12, 31, 20, 0)
         assertEquals(LocalDateTime.of(2026, 12, 31, 20, 1), nextReminder(now, 1201))
         assertEquals(LocalDateTime.of(2027, 1, 1, 20, 0), nextReminder(now, 1200))
+    }
+
+    @Test fun backupFilesStayWithinTheLimit() {
+        assertEquals(listOf(listOf(4L, 5L), listOf(6L), listOf(12L), listOf(1L)), groupsUpTo(10, listOf(4L, 5L, 6L, 12L, 1L)) { it })
+        assertEquals(listOf(emptyList<Long>()), groupsUpTo(10, emptyList<Long>()) { it }) // the records are still sent
+    }
+
+    @Test fun backupProgressNeverClaimsToBeDoneEarly() {
+        val shown = mutableListOf<Int>()
+        val meter = Meter(200) { shown += it }
+        listOf(50, 50, 100, 10).forEach(meter::add)
+        assertEquals(listOf(25, 50, 99, 99), shown)
+        Meter(0) { assertEquals(0, it) }.add(5)
+    }
+
+    @Test fun onlyAMissingMessageCountsAsDeleted() {
+        assertTrue(isDeleted("Bad Request: message to edit not found"))
+        assertTrue(isDeleted("Bad Request: MESSAGE_ID_INVALID"))
+        assertFalse(isDeleted("Bad Request: message is not modified: specified new message content is the same"))
+        assertFalse(isDeleted("Bad Request: chat not found"))
+    }
+
+    @Test fun backupWaitsUntilItIsDue() {
+        val now = LocalDateTime.of(2026, 12, 31, 23, 0)
+        val today = now.toLocalDate().toEpochDay()
+        assertEquals(0, backupWait(null, 15, now))
+        assertEquals(0, backupWait(today - 15, 15, now))
+        assertEquals(0, backupWait(today - 40, 15, now))
+        assertEquals(3_600_000, backupWait(today - 14, 15, now))
     }
 
     @Test fun backupIgnoresUnsafeEntries() {

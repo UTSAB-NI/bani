@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 private const val CHANNEL = "daily"
+private const val BACKUP_TAG = "backup"
 private const val EXTRA_ID = "tracker"
 private const val EXTRA_DAY = "day"
 private const val CARE_TAG = "care"
@@ -205,12 +206,20 @@ object Reminders {
             .addAction(0, "Skip today", intent(context, id, ACTION_SKIP))
     }
 
+    fun notifyBackup(context: Context, copy: Copy, problem: String) = show(context, BACKUP_TAG, copy.job, BACKUP_TAG, 0) {
+        setContentTitle(if (copy == Copy.FOLDER) "Automatic backup failed" else "Telegram backup failed")
+        setContentText(problem).setStyle(NotificationCompat.BigTextStyle().bigText("$problem Tap the pencil, then Backup and restore."))
+    }
+
+    fun dismissBackup(context: Context, copy: Copy) = context.getSystemService(NotificationManager::class.java).cancel(BACKUP_TAG, copy.job)
+
     private fun show(context: Context, tag: String?, id: Int, channel: String, trackerId: Long, fill: NotificationCompat.Builder.() -> Unit) {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, POST_NOTIFICATIONS) != PERMISSION_GRANTED) return
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
             if (channel == CHANNEL) NotificationChannel(channel, "Daily photo reminder", NotificationManager.IMPORTANCE_DEFAULT)
+            else if (channel == BACKUP_TAG) NotificationChannel(channel, "Backup problems", NotificationManager.IMPORTANCE_DEFAULT)
             else NotificationChannel(channel, "Care tasks", NotificationManager.IMPORTANCE_HIGH)
         )
         manager.notify(
