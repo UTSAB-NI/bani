@@ -14,7 +14,11 @@ It was made for hair treatment, and also works for exercise or anything else you
 |---|---|---|---|
 | ![Today's checklist](docs/today.png) | ![Calendar of past days](docs/history.png) | ![How regularly each medicine was taken, and the doctor report](docs/stats.png) | ![Care streak and garden friends](docs/friends.png) |
 
-The screenshots use made-up data.
+| Photos | Compare: slide | Compare: both | By month |
+|---|---|---|---|
+| ![One photo on a dark full screen, with a strip of small photos below](docs/photo.png) | ![Before and after on one photo, split by a line you drag](docs/compare.png) | ![Before above after, zoomed to the same spot](docs/compare-both.png) | ![The first photo of each month](docs/months.png) |
+
+The screenshots use made-up data. The heads are drawings, not results of a treatment.
 
 ## Install
 
