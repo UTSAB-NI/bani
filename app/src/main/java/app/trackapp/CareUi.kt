@@ -471,7 +471,10 @@ fun CareSheet(item: Item, started: Long?, taken: (String) -> Boolean, onSave: (I
                         FilterChip(goal == n, { goal = n }, { Text("$n") }, Modifier.semantics { contentDescription = if (n == 1) "Once a week" else "$n times a week" })
                     }
                 }
-                Text("On any days you like, Monday to Sunday.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    if (workout || goal > 3) "On any days you like, Monday to Sunday."
+                    else "Comes back ${7 / goal} days after the last time and stays until you do it. The goal counts from Monday to Sunday.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (often == Often.WEEKDAYS) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp)) {
                 DayOfWeek.entries.forEach { d ->

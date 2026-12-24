@@ -72,11 +72,11 @@ private fun Nav() {
         }
         composable("album/{id}", listOf(id("id"))) { entry ->
             val trackerId = entry.arguments!!.getLong("id")
-            AlbumScreen(trackerId, onBack = ::back, onPhoto = { open("photo/$trackerId/$it") }, onCompare = { open("compare/$trackerId") })
+            AlbumScreen(trackerId, onBack = ::back, onPhoto = { photo, angle -> open("photo/$trackerId/$photo?angle=$angle") }, onCompare = { open("compare/$trackerId") })
         }
         composable("compare/{id}", listOf(id("id"))) { entry ->
             val trackerId = entry.arguments!!.getLong("id")
-            CompareScreen(trackerId, ::back, onPhoto = { open("photo/$trackerId/$it") })
+            CompareScreen(trackerId, ::back, onPhoto = { photo, angle -> open("photo/$trackerId/$photo?angle=$angle") })
         }
         composable("charts/{id}", listOf(id("id"))) { entry -> ChartsScreen(entry.arguments!!.getLong("id"), ::back) }
         composable("path/{id}", listOf(id("id"))) { entry ->
@@ -102,8 +102,8 @@ private fun Nav() {
                 onDone = ::back,
             )
         }
-        composable("photo/{id}/{photo}", listOf(id("id"), id("photo"))) { entry ->
-            PhotoScreen(entry.arguments!!.getLong("id"), entry.arguments!!.getLong("photo"), onBack = ::back)
+        composable("photo/{id}/{photo}?angle={angle}", listOf(id("id"), id("photo"), navArgument("angle") { type = NavType.LongType; defaultValue = 0L })) { entry ->
+            PhotoScreen(entry.arguments!!.getLong("id"), entry.arguments!!.getLong("photo"), entry.arguments!!.getLong("angle"), onBack = ::back)
         }
     }
 }

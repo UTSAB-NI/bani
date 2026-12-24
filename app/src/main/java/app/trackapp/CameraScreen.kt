@@ -249,6 +249,7 @@ private fun Shoot(trackerId: Long, startAngle: Long, onDone: () -> Unit) {
         Ghost.LAST -> anglePhotos.firstOrNull()
         Ghost.OFF -> null
     }
+    val mirrored = remember(overlay) { overlay != null && app.photos.isMirrored(overlay) }
 
     // A volume key takes the photo too: the button is hard to reach when shooting your own crown.
     val focus = remember { FocusRequester() }
@@ -294,8 +295,8 @@ private fun Shoot(trackerId: Long, startAngle: Long, onDone: () -> Unit) {
                 } else if (overlay != null) {
                     AsyncImage(
                         app.photos.file(overlay), null,
-                        // The front preview is a mirror but saved photos are not, so mirror the overlay to match.
-                        Modifier.fillMaxSize().graphicsLayer { scaleX = if (setup.front) -1f else 1f },
+                        // The front preview is a mirror, so flip the overlay only when its photo was saved the other way round.
+                        Modifier.fillMaxSize().graphicsLayer { scaleX = if (setup.front != mirrored) -1f else 1f },
                         contentScale = ContentScale.Crop, alpha = 0.35f,
                     )
                 }

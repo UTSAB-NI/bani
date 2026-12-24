@@ -1,5 +1,7 @@
 package app.trackapp
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.IntSize
 import java.io.File
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -252,10 +254,25 @@ class DataTest {
         fun week(vararg done: Int) = (0L..6L).map { wash.due(monday + it, done.map { d -> monday + d }.toSet()) }
         val n = Due.NO; val o = Due.OPTIONAL; val y = Due.YES
         assertEquals(listOf(o, o, o, o, o, y, y), week())
-        assertEquals(listOf(o, o, n, o, o, o, y), week(1)) // rests the day after, last chance on Sunday
-        assertEquals(listOf(o, n, o, n, n, n, n), week(0, 2))
+        assertEquals(listOf(o, o, n, n, o, o, y), week(1)) // back after three days, last chance on Sunday
+        assertEquals(listOf(o, n, n, o, n, n, n), week(0, 3))
         assertEquals(listOf(o, o, o, o, o, y, y), week(5)) // washed Saturday: Sunday is still needed, no rest
-        assertEquals(Due.OPTIONAL, wash.due(monday + 7, setOf(monday + 5))) // a new week starts from zero
+        // The wait runs on into the next week, whose count starts from zero.
+        assertEquals(listOf(n, o), listOf(7L, 8L).map { wash.due(monday + it, setOf(monday + 5)) })
+        assertEquals(listOf(n, o), listOf(1L, 2L).map { wash.copy(weekly = 3).due(monday + it, setOf(monday)) })
+        assertEquals(o, wash.copy(weekly = 4).due(monday + 1, setOf(monday)))
+    }
+
+    @Test fun onceAWeekComesBackSevenDaysLater() {
+        val vitamin = care().copy(weekly = 1)
+        fun shown(ticks: Set<Long>, days: LongRange) = days.filter { vitamin.due(monday + it, ticks) != Due.NO }
+        // Taken on Wednesday: hidden until the next Wednesday, then shown until it is taken.
+        assertEquals((9L..13L).toList(), shown(setOf(monday + 2), 3L..13L))
+        assertEquals(Due.YES, vitamin.due(monday + 13, setOf(monday + 2)))
+        // Taken two days late: the next seven days count from then.
+        assertEquals(listOf(18L), shown(setOf(monday + 2, monday + 11), 12L..18L))
+        // Missed the whole week: still offered on Monday.
+        assertEquals(Due.OPTIONAL, vitamin.due(monday + 14, setOf(monday + 2)))
     }
 
     @Test fun shortWeekIsOneMissOnSunday() {
@@ -556,5 +573,22 @@ class DataTest {
         assertEquals(monday - 9, j.firstMatch(monday))
         // Removing the tablet later keeps the match it won.
         assertTrue(monday - 7 in journey(listOf(pill.copy(active = false)), done, emptySet()).matchWins(monday))
+    }
+
+    @Test fun zoomKeepsTheSpotUnderTheFingersAndStopsAtTheEdge() {
+        val window = IntSize(300, 400)
+        fun at(x: Float, y: Float, zoom: Zoom) = assertEquals(0f, (zoom.pan - Offset(x, y)).getDistance(), 0.01f)
+        val zoom = Zoom()
+        zoom.to(window, Offset(200f, 200f), Offset.Zero, 2f)
+        at(-50f, 0f, zoom) // the point 50 right of the middle is now 100 away, moved back by 50
+        zoom.to(window, Offset(150f, 200f), Offset(-900f, 0f), 2f)
+        at(-150f, 0f, zoom)
+        zoom.to(window, Offset(150f, 200f), Offset.Zero, 0.5f)
+        assertEquals(1f, zoom.scale, 0f)
+        at(0f, 0f, zoom)
+        // A photo as wide as a low window can be moved up and down without zooming.
+        val both = Zoom(cover = true)
+        both.to(IntSize(300, 200), Offset(150f, 100f), Offset(40f, 500f), 1f)
+        at(0f, 100f, both)
     }
 }

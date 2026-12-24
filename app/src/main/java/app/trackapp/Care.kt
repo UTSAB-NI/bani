@@ -107,7 +107,8 @@ fun Item.due(day: Long, ticked: Set<Long>): Due {
     return when {
         need <= 0 -> Due.NO
         daysLeft <= need -> Due.YES
-        weekly <= 3 && day - 1 in ticked -> Due.NO // a rest day spreads them out
+        // It comes back a share of the week after the last time: 7 days for once a week, 3 for twice, 2 for three times.
+        (day - 7 / weekly + 1 until day).any { it in ticked } -> Due.NO
         else -> Due.OPTIONAL
     }
 }

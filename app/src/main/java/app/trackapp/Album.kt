@@ -7,9 +7,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,12 +22,16 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -43,8 +49,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,11 +61,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -150,7 +153,7 @@ fun DayDialog(day: Long, onPick: (Long) -> Unit, onClose: () -> Unit, future: Bo
 }
 
 @Composable
-fun AlbumScreen(trackerId: Long, onBack: () -> Unit, onPhoto: (Long) -> Unit, onCompare: () -> Unit) {
+fun AlbumScreen(trackerId: Long, onBack: () -> Unit, onPhoto: (id: Long, angle: Long) -> Unit, onCompare: () -> Unit) {
     val context = LocalContext.current
     val app = context.app
     val live by app.journey(trackerId).collectAsStateWithLifecycle()
@@ -222,7 +225,7 @@ fun AlbumScreen(trackerId: Long, onBack: () -> Unit, onPhoto: (Long) -> Unit, on
                 }
                 items(monthPhotos, key = { it.id }) { photo ->
                     val name = angleNames[photo.angleId].orEmpty()
-                    Box(Modifier.animateItem().aspectRatio(3f / 4f).clip(MaterialTheme.shapes.small).clickable { onPhoto(photo.id) }) {
+                    Box(Modifier.animateItem().aspectRatio(3f / 4f).clip(MaterialTheme.shapes.small).clickable { onPhoto(photo.id, filter ?: 0) }) {
                         AsyncImage(
                             app.photos.file(photo), "$name, ${dayText(photo.day)}",
                             Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
@@ -248,54 +251,47 @@ fun AlbumScreen(trackerId: Long, onBack: () -> Unit, onPhoto: (Long) -> Unit, on
     )
 }
 
+/** One photo on the whole screen. Swiping goes through the album in the same order, or through one angle if [angleId] is not 0. */
 @Composable
-fun PhotoScreen(trackerId: Long, photoId: Long, onBack: () -> Unit) {
+fun PhotoScreen(trackerId: Long, photoId: Long, angleId: Long, onBack: () -> Unit) = DarkPage {
     val context = LocalContext.current
     val app = context.app
-    val journey by app.journey(trackerId).collectAsStateWithLifecycle()
-    val tracker = journey?.tracker
-    val angles = journey?.angles.orEmpty()
-    val photo = rememberLast(journey?.photos?.firstOrNull { it.id == photoId })
+    val live by app.journey(trackerId).collectAsStateWithLifecycle()
+    val journey = live ?: return@DarkPage
+    val angles = journey.angles
+    val photos = remember(journey) { journey.photos.filter { angleId == 0L || it.angleId == angleId } }
+    LaunchedEffect(photos.isEmpty()) { if (photos.isEmpty()) onBack() }
+    if (photos.isEmpty()) return@DarkPage
     val scope = rememberCoroutineScope()
+    val pager = rememberPagerState(photos.indexOfFirst { it.id == photoId }.coerceAtLeast(0)) { photos.size }
+    val p = photos[pager.currentPage.coerceIn(photos.indices)]
+    val zoom = remember(p.id) { Zoom() }
+    val still = remember { Zoom() }
+    var controls by rememberSaveable { mutableStateOf(true) }
     var deleting by rememberSaveable { mutableStateOf(false) }
     var pickingDate by rememberSaveable { mutableStateOf(false) }
     var movingAngle by rememberSaveable { mutableStateOf(false) }
-    var zoom by remember { mutableFloatStateOf(1f) }
-    var pan by remember { mutableStateOf(Offset.Zero) }
 
-    Scaffold(topBar = {
-        TopAppBar(
-            title = {
-                photo?.let { p ->
-                    Column {
-                        Text(angles.firstOrNull { it.id == p.angleId }?.name.orEmpty())
-                        Text(
-                            (tracker?.let { journeyLabel(it.startDay, p.day) + ", " } ?: "") + dayText(p.day),
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
+    Box(Modifier.fillMaxSize()) {
+        HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, pageSpacing = 16.dp, userScrollEnabled = zoom.scale == 1f, key = { photos.getOrNull(it)?.id ?: -1L }) { page ->
+            val photo = photos.getOrNull(page) ?: return@HorizontalPager
+            val own = if (photo.id == p.id) zoom else still
+            Box(Modifier.fillMaxSize().clipToBounds().zoomable(own).doubleTapZoom(own, scope) { controls = !controls }) {
+                BigPhoto(photo, "Photo, ${dayText(photo.day)}", Modifier.fillMaxSize().zoomed(own), ContentScale.Fit)
+            }
+        }
+        AnimatedVisibility(controls, Modifier.align(Alignment.TopCenter), fadeIn(), fadeOut()) {
+            Row(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Darkroom, Color.Transparent))).statusBarsPadding().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                BackButton(onBack)
+                Column {
+                    Text(angles.firstOrNull { it.id == p.angleId }?.name.orEmpty(), style = MaterialTheme.typography.titleLarge)
+                    Text(journeyLabel(journey.tracker.startDay, p.day) + ", " + dayText(p.day), style = MaterialTheme.typography.bodySmall)
                 }
-            },
-            navigationIcon = { BackButton(onBack) },
-        )
-    }) { inner ->
-        photo?.let { p ->
-            Column(Modifier.fillMaxSize().padding(inner)) {
-                AsyncImage(
-                    app.photos.file(p), "Full photo",
-                    Modifier.weight(1f).fillMaxWidth().clipToBounds()
-                        .pointerInput(Unit) {
-                            detectTransformGestures { _, drag, pinch, _ ->
-                                zoom = (zoom * pinch).coerceIn(1f, 6f)
-                                val room = Offset(size.width * (zoom - 1) / 2, size.height * (zoom - 1) / 2)
-                                pan = Offset(
-                                    (pan.x + drag.x).coerceIn(-room.x, room.x), (pan.y + drag.y).coerceIn(-room.y, room.y),
-                                )
-                            }
-                        }
-                        .graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = pan.x; translationY = pan.y },
-                    contentScale = ContentScale.Fit,
-                )
+            }
+        }
+        AnimatedVisibility(controls, Modifier.align(Alignment.BottomCenter), fadeIn(), fadeOut()) {
+            Column(Modifier.background(Brush.verticalGradient(listOf(Color.Transparent, Darkroom))).navigationBarsPadding().padding(vertical = 8.dp)) {
+                if (photos.size > 1) PhotoStrip(photos, p.id) { photo -> scope.launch { pager.scrollToPage(photos.indexOf(photo)) } }
                 Row(Modifier.fillMaxWidth().padding(8.dp), Arrangement.SpaceEvenly) {
                     // A camera photo keeps its real day; only imports can carry a wrong date.
                     if (!p.live) TextButton({ pickingDate = true }) { Text("Date") }
@@ -304,36 +300,36 @@ fun PhotoScreen(trackerId: Long, photoId: Long, onBack: () -> Unit) {
                     TextButton({ deleting = true }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
                 }
             }
-            if (pickingDate) DayDialog(
-                p.day,
-                onPick = { day -> scope.launch { app.dao.setDay(p.id, day) } },
-                onClose = { pickingDate = false },
-            )
-            if (movingAngle) AlertDialog(
-                onDismissRequest = { movingAngle = false },
-                title = { Text("Move to which angle?") },
-                text = {
-                    Column(Modifier.verticalScroll(rememberScrollState())) {
-                        angles.filter { it.active && it.id != p.angleId }.forEach { angle ->
-                            TextButton(
-                                { movingAngle = false; scope.launch { app.dao.setAngle(p.id, angle.id) } }, Modifier.fillMaxWidth(),
-                            ) { Text(angle.name) }
-                        }
-                    }
-                },
-                confirmButton = { TextButton({ movingAngle = false }) { Text("Cancel") } },
-            )
-            if (deleting) AlertDialog(
-                onDismissRequest = { deleting = false },
-                title = { Text("Delete this photo?") },
-                text = { Text("It will be erased from this phone and cannot be recovered.") },
-                confirmButton = {
-                    TextButton({ deleting = false; scope.launch { app.photos.delete(p); onBack() } }) { Text("Delete") }
-                },
-                dismissButton = { TextButton({ deleting = false }) { Text("Cancel") } },
-            )
         }
     }
+    if (pickingDate) DayDialog(
+        p.day,
+        onPick = { day -> scope.launch { app.dao.setDay(p.id, day) } },
+        onClose = { pickingDate = false },
+    )
+    if (movingAngle) AlertDialog(
+        onDismissRequest = { movingAngle = false },
+        title = { Text("Move to which angle?") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                angles.filter { it.active && it.id != p.angleId }.forEach { angle ->
+                    TextButton(
+                        { movingAngle = false; scope.launch { app.dao.setAngle(p.id, angle.id) } }, Modifier.fillMaxWidth(),
+                    ) { Text(angle.name) }
+                }
+            }
+        },
+        confirmButton = { TextButton({ movingAngle = false }) { Text("Cancel") } },
+    )
+    if (deleting) AlertDialog(
+        onDismissRequest = { deleting = false },
+        title = { Text("Delete this photo?") },
+        text = { Text("It will be erased from this phone and cannot be recovered.") },
+        confirmButton = {
+            TextButton({ deleting = false; scope.launch { app.photos.delete(p) } }) { Text("Delete") }
+        },
+        dismissButton = { TextButton({ deleting = false }) { Text("Cancel") } },
+    )
 }
 
 fun shareFile(context: Context, file: File, type: String = "image/*") {

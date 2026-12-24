@@ -120,7 +120,11 @@ fun LogScreen(trackerId: Long, onBack: () -> Unit, onHistory: () -> Unit) {
                                 listOf(
                                     times.singleOrNull()?.let(::timeText).orEmpty(),
                                     when {
-                                        item.weekly > 0 -> "${weekCount(day, mine.keys)} of ${item.weekly} this week" + if (dueNow == Due.YES) ", due today" else ""
+                                        item.weekly > 0 -> "${weekCount(day, mine.keys)} of ${item.weekly} this week" + when {
+                                            day !in mine.keys && dueNow == Due.YES -> ", due today"
+                                            day !in mine.keys && dueNow != Due.NO -> ""
+                                            else -> (day + 1..day + 7).firstOrNull { item.due(it, mine.keys) != Due.NO }?.let { ". Next on ${dayText(it)}" }.orEmpty()
+                                        }
                                         dueNow == Due.NO -> "Not due today" + (if (item.every != 0) item.nextDue(day)?.let { ". Next on ${dayText(it)}" } else null).orEmpty()
                                         else -> ""
                                     },

@@ -100,7 +100,7 @@ object Reminders {
         val today = now.toLocalDate().toEpochDay()
         val mask = app.dao.entry(item.id, today)?.value?.toInt() ?: 0
         val times = item.timeList()
-        val due = item.due(today, app.dao.tickedDays(item.id, weekStart(today)).toSet())
+        val due = item.due(today, app.dao.tickedDays(item.id, today - 6).toSet())
         times.forEachIndexed { slot, minutes ->
             // An optional day of a weekly goal gets one gentle reminder, without repeats.
             val open = due == Due.YES && mask and (1 shl slot) == 0 && !isSkipped(app, doseKey(item, slot))
@@ -287,7 +287,7 @@ class ReminderReceiver : BroadcastReceiver() {
             return
         }
         val done = (app.dao.entry(itemId, today)?.value?.toInt() ?: 0) and (1 shl slot) != 0
-        val ticked = app.dao.tickedDays(itemId, weekStart(today)).toSet()
+        val ticked = app.dao.tickedDays(itemId, today - 6).toSet()
         val week = if (item.weekly > 0) "${weekCount(today, ticked)} of ${item.weekly} this week" else ""
         if (item.active && item.due(today, ticked) != Due.NO && !done && !Reminders.isSkipped(app, key)) Reminders.notifyDose(app, item, slot, week)
     }

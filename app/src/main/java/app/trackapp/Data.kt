@@ -499,6 +499,9 @@ class PhotoStore(private val context: Context, private val dao: TrackDao) {
 
     fun file(photo: Photo) = File(dir, photo.fileName)
 
+    /** CameraX saves front camera photos as a mirror image, like the preview, and notes that in the EXIF orientation. */
+    fun isMirrored(photo: Photo) = runCatching { ExifInterface(file(photo)).isFlipped }.getOrDefault(false)
+
     /** Moves a reviewed camera shot into permanent storage. */
     suspend fun keep(shot: File, angleId: Long) = withContext(Dispatchers.IO + NonCancellable) {
         val now = System.currentTimeMillis()

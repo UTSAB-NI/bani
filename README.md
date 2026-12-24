@@ -26,7 +26,7 @@ To update, install the newer APK over the old one. Your data stays. Do not unins
 ## Features
 
 **Medicines and habits**
-- Schedule each task every day, on set weekdays, a number of times a week on any days, or every few days, weeks or month.
+- Schedule each task every day, on set weekdays, a number of times a week, spaced from the last time you did it, or every few days, weeks or month.
 - Enter how many doses are left, and the app warns you a week before they run out.
 - A prescription can have an end date. The app says so a week before; after the last day the task and its reminders stop by themselves.
 - Changing a schedule counts from that day on. Past days keep the schedule they had, so a streak is never rewritten.
@@ -39,7 +39,8 @@ To update, install the newer APK over the old one. Your data stays. Do not unins
 - Front and back camera, flash, zoom, a timer, and an overlay of an earlier photo to help you line up the next one.
 - A volume key works as the shutter, for photos you cannot see yourself take.
 - Import older photos. They keep their original date when the file has one.
-- Compare two dates side by side, flip between them in one spot, play an angle as a time-lapse and save it as a video, or see one photo per month.
+- Swipe through your photos on the whole screen and zoom in.
+- Compare two dates by dragging a line across one photo, one above the other with a shared zoom, or by flipping between them; play an angle as a time-lapse and save it as a video, or see one photo per month.
 
 **Exercise**
 - Aim to stay fit, lose weight or build muscle. One tap logs a workout; sets, reps and weights are optional.
@@ -104,7 +105,7 @@ Kotlin, Jetpack Compose, Room, CameraX and Coil, in one module. Everything is in
 | `Garden.kt`, `Plant.kt`, `CareUi.kt`, `Friends.kt` | Main screen and its drawings |
 | `GymUi.kt`, `Person.kt` | The gym and its drawings |
 | `Season.kt`, `Football.kt`, `Matchday.kt`, `SeasonScreen.kt`, `PreviewScreen.kt` | The football look: rules, drawings and screens |
-| `CameraScreen.kt`, `Album.kt`, `Compare.kt`, `TimeLapse.kt` | Taking, viewing and comparing photos |
+| `CameraScreen.kt`, `Album.kt`, `PhotoStage.kt`, `Compare.kt`, `TimeLapse.kt` | Taking, viewing and comparing photos |
 | `LogScreen.kt`, `HistoryScreen.kt`, `PathScreen.kt`, `EditScreen.kt`, `Charts.kt` | The other screens |
 | `Report.kt`, `Visits.kt` | Medicine statistics, the PDF report, and appointments |
 | `Widget.kt`, `WidgetArt.kt`, `WidgetSetup.kt` | The home screen widget |
