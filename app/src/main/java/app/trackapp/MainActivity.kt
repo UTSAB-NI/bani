@@ -90,9 +90,11 @@ private fun Nav() {
             val trackerId = entry.arguments!!.getLong("id")
             HistoryScreen(trackerId, ::back, onPhoto = { open("photo/$trackerId/$it") }, onCharts = { open("charts/$trackerId") })
         }
-        composable("edit/{id}", listOf(id("id"))) { entry ->
-            EditScreen(entry.arguments!!.getLong("id"), ::back, onBackup = { open("backup") })
+        composable("edit/{id}?item={item}", listOf(id("id"), navArgument("item") { type = NavType.LongType; defaultValue = 0L })) { entry ->
+            val trackerId = entry.arguments!!.getLong("id")
+            EditScreen(trackerId, ::back, onBackup = { open("backup") }, onArrange = { open("arrange/$trackerId") }, openItem = entry.arguments!!.getLong("item"))
         }
+        composable("arrange/{id}", listOf(id("id"))) { entry -> ArrangeScreen(entry.arguments!!.getLong("id"), ::back) }
         composable("preview") { PreviewScreen(::back) }
         composable("backup") { BackupScreen(::back) }
         composable("camera/{id}/{angle}", listOf(id("id"), id("angle"))) { entry ->

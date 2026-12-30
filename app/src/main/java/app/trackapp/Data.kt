@@ -73,6 +73,10 @@ data class Tracker(
     @ColumnInfo(defaultValue = "GARDEN") val theme: Theme = Theme.GARDEN,
     /** Cups already won, as "season:CUP" separated by commas, so a later edit never takes one away. */
     @ColumnInfo(defaultValue = "") val trophies: String = "",
+    /** The home buttons follow [layout] instead of the time of day. */
+    @ColumnInfo(defaultValue = "0") val ownOrder: Boolean = false,
+    /** The user's own order of the home buttons, see [layoutText]. Kept while [ownOrder] is off. */
+    @ColumnInfo(defaultValue = "") val layout: String = "",
 )
 
 @Entity(
@@ -121,6 +125,10 @@ data class Item(
     @ColumnInfo(defaultValue = "0") val anchor: Long = 0,
     /** Doses left in the pack, counted down by every tick, or null if not tracked. */
     val stock: Int? = null,
+    /** When to do it if it has no reminder time. */
+    @ColumnInfo(defaultValue = "ANY") val part: Part = Part.ANY,
+    /** Parts of the day the user chose for the reminder times, in time order, comma separated. An empty one follows its time. */
+    @ColumnInfo(defaultValue = "") val parts: String = "",
 )
 
 /** One item's value on one day. For a checklist item, bit n of the value means its n-th time that day is done. */
@@ -235,6 +243,9 @@ interface TrackDao {
 
     @Query("UPDATE Tracker SET goal = :goal, target = :target WHERE id = :id")
     suspend fun setGoal(id: Long, goal: Goal, target: Double?)
+
+    @Query("UPDATE Tracker SET ownOrder = :own, layout = :layout WHERE id = :id")
+    suspend fun setLayout(id: Long, own: Boolean, layout: String)
 
     @Query("UPDATE Tracker SET theme = :theme WHERE id = :id")
     suspend fun setTheme(id: Long, theme: Theme)
@@ -421,7 +432,7 @@ interface TrackDao {
     }
 }
 
-const val DB_VERSION = 10
+const val DB_VERSION = 12
 
 /** The old hair wash preset had fixed days only because there was no weekly goal yet. */
 class WashGoal : AutoMigrationSpec {
@@ -433,7 +444,7 @@ const val DB_NAME = "track.db"
 @Database(
     entities = [Tracker::class, Angle::class, Photo::class, Item::class, Entry::class, Note::class, Lift::class, Visit::class],
     version = DB_VERSION,
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5, spec = WashGoal::class), AutoMigration(from = 5, to = 6), AutoMigration(from = 6, to = 7), AutoMigration(from = 7, to = 8), AutoMigration(from = 8, to = 9), AutoMigration(from = 9, to = 10)],
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5, spec = WashGoal::class), AutoMigration(from = 5, to = 6), AutoMigration(from = 6, to = 7), AutoMigration(from = 7, to = 8), AutoMigration(from = 8, to = 9), AutoMigration(from = 9, to = 10), AutoMigration(from = 10, to = 11), AutoMigration(from = 11, to = 12)],
 )
 abstract class TrackDb : RoomDatabase() {
     abstract fun dao(): TrackDao

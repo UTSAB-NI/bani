@@ -31,6 +31,8 @@ To update, install the newer APK over the old one. Your data stays. Do not unins
 
 **Medicines and habits**
 - Schedule each task every day, on set weekdays, a number of times a week, spaced from the last time you did it, or every few days, weeks or month.
+- Each task belongs to the morning, afternoon, evening or any time. What is due now glows on the home page, and later ones are faded.
+- Tap a task on the home page to read its instructions. Keep the automatic order by time of day, or drag the tasks into your own: pencil > **Arrange home page**.
 - Enter how many doses are left, and the app warns you a week before they run out.
 - A prescription can have an end date. The app says so a week before; after the last day the task and its reminders stop by themselves.
 - Changing a schedule counts from that day on. Past days keep the schedule they had, so a streak is never rewritten.
@@ -55,7 +57,7 @@ To update, install the newer APK over the old one. Your data stays. Do not unins
 **Motivation**
 - Each day with a photo or a logged number grows a leaf, from seed to grand tree.
 - The care streak forgives one missed day a week. Milestones bring garden friends, which stay even if the streak ends.
-- A football look for any journey except exercise: pencil > **Look**. The stadium grows, full days count as wins, and a season has cups to win. Switching back and forth loses nothing.
+- A football look for any journey except exercise: pencil > **Look**. The stadium grows, full days count as wins, and a six-month season has cups to win. Switching back and forth loses nothing.
 - Chapters, badges, and a letter to yourself that opens after 180 days.
 
 **Records**
@@ -106,7 +108,7 @@ Kotlin, Jetpack Compose, Room, CameraX and Coil, in one module. Everything is in
 | `Game.kt` | Growth stages, chapters and badges |
 | `Gym.kt` | Exercise stages, unlocks and body size, as plain functions |
 | `Reminders.kt` | Alarms and notifications |
-| `Garden.kt`, `Plant.kt`, `CareUi.kt`, `Friends.kt` | Main screen and its drawings |
+| `Garden.kt`, `Plant.kt`, `CareUi.kt`, `Arrange.kt`, `Friends.kt` | Main screen and its drawings |
 | `GymUi.kt`, `Person.kt` | The gym and its drawings |
 | `Season.kt`, `Football.kt`, `Matchday.kt`, `SeasonScreen.kt`, `PreviewScreen.kt` | The football look: rules, drawings and screens |
 | `CameraScreen.kt`, `Album.kt`, `PhotoStage.kt`, `Compare.kt`, `TimeLapse.kt` | Taking, viewing and comparing photos |

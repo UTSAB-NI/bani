@@ -34,7 +34,6 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -154,17 +153,16 @@ private fun DrawScope.drawFlame(center: Offset, r: Float, color: Color, core: Co
 
 /** The streak in the corner of the garden; opens the details. */
 @Composable
-fun StreakPill(streak: Int, label: String, crest: Boolean = false, onClick: () -> Unit) = Row(
-    Modifier.clip(CircleShape).background(if (crest) Color(0xB80B1238) else Color.White)
-        .then(if (crest) Modifier.border(1.5.dp, Gold, CircleShape) else Modifier).clickable(role = Role.Button, onClick = onClick)
+fun StreakPill(streak: Int, label: String, stadium: Boolean = false, onClick: () -> Unit) = Row(
+    Modifier.clip(CircleShape).background(if (stadium) Color(0xB80B1238) else Color.White)
+        .then(if (stadium) Modifier.border(1.5.dp, Gold, CircleShape) else Modifier).clickable(role = Role.Button, onClick = onClick)
         .semantics(mergeDescendants = true) { contentDescription = label }
         .padding(start = 10.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
     Arrangement.spacedBy(6.dp), Alignment.CenterVertically,
 ) {
     val lit = streak > 0
-    if (crest) Image(painterResource(R.drawable.fb_crest), null, Modifier.size(26.dp))
-    else Canvas(Modifier.size(24.dp)) { drawFlame(center, size.width * 0.46f, if (lit) Color(0xFFFF7A3D) else Color(0xFFC5D5DF), if (lit) Marigold else Color.White) }
-    Text("$streak", color = if (crest) Color.White else Ink, style = MaterialTheme.typography.titleLarge)
+    Canvas(Modifier.size(24.dp)) { drawFlame(center, size.width * 0.46f, if (lit) Color(0xFFFF7A3D) else Color(0xFFC5D5DF), if (lit) Marigold else Color.White) }
+    Text("$streak", color = if (stadium) Color.White else Ink, style = MaterialTheme.typography.titleLarge)
 }
 
 @Composable

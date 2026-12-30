@@ -149,7 +149,7 @@ class Widget : AppWidgetProvider() {
             views.setTextViewText(R.id.status, line.status)
             views.setTextViewText(R.id.streak, "${line.streak}")
             views.setContentDescription(R.id.streak_pill, "Streak ${line.streak}")
-            views.setImageViewResource(R.id.flame, if (art.football) R.drawable.fb_crest else R.drawable.ic_flame)
+            views.setImageViewResource(R.id.flame, R.drawable.ic_flame)
             views.setViewVisibility(R.id.streak_pill, if (line.streak > 0) View.VISIBLE else View.GONE)
             views.removeAllViews(R.id.rows)
             widgetTasks(line.tasks, rows * columns).chunked(columns).forEach { row ->

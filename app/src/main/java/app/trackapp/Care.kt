@@ -14,6 +14,14 @@ enum class Care(val label: String, val pickable: Boolean = true) {
     WORKOUT("Workout", false), WEIGHT("Weight", false), PHOTO("Photo", false),
 }
 
+/** When in the day a task belongs, in order. */
+enum class Part(val label: String) { MORNING("Morning"), AFTERNOON("Afternoon"), EVENING("Evening"), ANY("Any time") }
+
+fun partAt(minute: Int) = if (minute < 12 * 60) Part.MORNING else if (minute < 17 * 60) Part.AFTERNOON else Part.EVENING
+
+/** The part of the day it is, or null in the night: a new day has begun, but nobody should take the morning dose yet. */
+fun nowPart(minute: Int): Part? = if (minute < LATE_TICKS) null else partAt(minute)
+
 const val EVERY_DAY = 127
 const val MAX_TIMES = 6
 
@@ -22,6 +30,13 @@ val hairCare = listOf(
     Item(trackerId = 0, name = "Minoxidil", kind = ItemKind.CHECK, care = Care.DROPS),
     Item(trackerId = 0, name = "Shampoo", kind = ItemKind.CHECK, care = Care.WASH, days = 0b0001001, weekly = 2),
 )
+
+/** The part of the day of a dose: what the user chose for it, or else the one its reminder time falls in. */
+fun Item.partOf(slot: Int): Part {
+    val time = timeList().getOrNull(slot) ?: return part
+    val chosen = parts.split(',').getOrNull(slot)
+    return Part.entries.find { it.name == chosen } ?: partAt(time)
+}
 
 fun Item.timeList(): List<Int> = times.split(',').mapNotNull { it.toIntOrNull() }.sorted()
 /** Ends the current schedule: it held until the day before [end]. A second change on one day adds nothing. */
@@ -119,13 +134,77 @@ fun ordinal(slot: Int) = listOf("1st", "2nd", "3rd").getOrNull(slot) ?: "${slot 
 data class CareTask(val item: Item, val slot: Int) {
     /** Minutes after midnight, or null if this task has no set time. A weekly goal is one task, whatever its reminder. */
     val at: Int? get() = if (item.weekly > 0) null else item.timeList().getOrNull(slot)
+    val part: Part get() = item.partOf(slot)
+    val key: String get() = "${item.id}:$slot"
     /** Tells the buttons of a task with several times a day apart. */
     val turn: String? get() = if (item.weekly > 0 || item.doses() < 2) null else ordinal(slot)
 }
 
-/** Everything to do on a day, one task per dose, earliest first. All of it shows from midnight; times only set reminders. */
+/** Everything to do on a day, one task per dose, earliest first and any time last; weekly goals can wait for the others. All of it shows from midnight. */
 fun careTasks(due: List<Item>): List<CareTask> =
-    due.flatMap { item -> List(if (item.weekly > 0) 1 else item.doses()) { CareTask(item, it) } }.sortedBy { it.at ?: -1 }
+    due.flatMap { item -> List(if (item.weekly > 0) 1 else item.doses()) { CareTask(item, it) } }
+        .sortedWith(compareBy({ it.part }, { it.item.timeList().getOrNull(it.slot) ?: -1 }, { it.item.weekly > 0 }))
+
+/** Tasks that only open something and stand among the home buttons. Negative ids never meet a real item. */
+const val WEIGH_IN = -1L
+const val PHOTOS = -2L
+
+/** Every care task that can appear on the home page, due today or not. */
+fun Journey.homeCare(today: Long) = items.filter { it.active && it.kind == ItemKind.CHECK && it.care != Care.WORKOUT && !it.isFinished(today) }
+
+/** The home buttons for [care] in automatic order. The gym's weekly jobs come first among the tasks for any time; elsewhere the photo is last. */
+fun homeTasks(j: Journey, care: List<Item>): List<CareTask> {
+    val gym = j.tracker.kind == Kind.EXERCISE
+    val photo = if (j.angles.any { it.active }) Item(PHOTOS, j.tracker.id, "Photo", ItemKind.CHECK, care = Care.PHOTO) else null
+    if (!gym) return careTasks(care) + listOfNotNull(photo).map { CareTask(it, 0) }
+    val weighIn = if (j.weight != null) Item(WEIGH_IN, j.tracker.id, "Weigh-in", ItemKind.CHECK, care = Care.WEIGHT) else null
+    return careTasks(listOfNotNull(weighIn, photo) + care)
+}
+
+/** Home buttons on one side of the plant. Smaller screens fit fewer. */
+const val PER_SIDE = 3
+
+/** Where the home buttons stand, each side from the top. */
+data class Places(val left: List<CareTask>, val right: List<CareTask>) {
+    fun moved(task: CareTask, toRight: Boolean, to: Int): Places {
+        fun List<CareTask>.with(here: Boolean) = (this - task).let { if (here) it.take(to) + task + it.drop(to) else it }
+        return Places(left.with(!toRight), right.with(toRight))
+    }
+
+    /** Both sides as "item:dose" keys: "4:0,5:0|4:1". */
+    fun layoutText() = left.joinToString(",") { it.key } + "|" + right.joinToString(",") { it.key }
+}
+
+/** [layout] is the user's own order, or null for automatic: down the left side, then down the right, a page at a time. */
+fun places(all: List<CareTask>, layout: String?): Places {
+    if (layout == null) return all.chunked(PER_SIDE * 2).map { it.chunked((it.size + 1) / 2) }
+        .let { pages -> Places(pages.flatMap { it[0] }, pages.flatMap { it.getOrElse(1) { emptyList() } }) }
+    val byKey = all.associateBy { it.key }
+    fun side(text: String) = text.split(',').mapNotNull { byKey[it] }
+    val known = Places(side(layout.substringBefore('|')), side(layout.substringAfter('|', "")))
+    // Tasks added since go below, on the shorter side.
+    return (all - known.left.toSet() - known.right.toSet()).fold(known) { p, task -> if (p.left.size <= p.right.size) p.copy(left = p.left + task) else p.copy(right = p.right + task) }
+}
+
+/** The tasks that get a button when only [room] fit: open ones, due now first, still in their given order. */
+fun fitting(tasks: List<CareTask>, room: Int, now: Part?, isOpen: (CareTask) -> Boolean): List<CareTask> =
+    if (tasks.size <= room) tasks
+    else tasks.filter(isOpen).sortedBy { it.part != now }.take(room).toSet().let { fits -> tasks.filter { it in fits } }
+
+/** How much a home button stands out: due in this part of the day, normal (such as one missed earlier), or faded until its time. */
+enum class Focus { NOW, NORMAL, LATER }
+
+/** [nowOpen]: something due now is still open, so tasks for any time step back. */
+fun CareTask.focus(now: Part?, nowOpen: Boolean): Focus = when {
+    part == Part.ANY -> if (nowOpen) Focus.LATER else Focus.NORMAL
+    part == now -> Focus.NOW
+    now == null || part > now -> Focus.LATER
+    else -> Focus.NORMAL
+}
+
+/** What the home page says while something due now is open, or null. */
+fun nowLine(tasks: List<CareTask>, now: Part?, isOpen: (CareTask) -> Boolean): String? =
+    tasks.count { it.part == now && isOpen(it) }.let { if (it == 0) null else "${now?.label}: $it to do." }
 
 /** How many of these items' doses are still to do. */
 fun openDoses(due: List<Item>, masks: Map<Long, Int>) = careTasks(due).count { it.isOpen(masks) }

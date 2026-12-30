@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -28,6 +30,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -66,9 +69,12 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -115,61 +121,79 @@ fun rememberMinute(): Int {
 }
 
 /**
- * Open tasks bob on both sides of the plant. Every task keeps its own spot, even once done,
+ * Open tasks bob on both sides of the plant, earliest first: down the left side, then down the right, or where the user put them ([own]). What belongs to
+ * [now] glows and the rest is faded until its time, but can still be done. Every task keeps its own spot, even once done,
  * so nothing slides under a finger and gets ticked by mistake. If the space below the header
- * is short, the icons shrink; if that is not enough, open tasks take turns; the daily log always lists everything.
+ * is short, the icons shrink; if that is not enough, open tasks take turns, and a button leads to the daily log, which lists everything.
+ * A tap shows a task's instructions, holding finishes it.
  */
 @Composable
 fun CareTasks(
-    all: List<CareTask>, isOpen: (CareTask) -> Boolean, onDone: (CareTask) -> Unit,
-    week: (Item) -> String?, urgent: (Item) -> Boolean, modifier: Modifier, stadium: Boolean = false,
+    all: List<CareTask>, own: Places?, now: Part?, isOpen: (CareTask) -> Boolean, onDone: (CareTask) -> Unit,
+    week: (Item) -> String?, urgent: (Item) -> Boolean,
+    onEdit: (Item) -> Unit, onMore: () -> Unit, modifier: Modifier, stadium: Boolean = false,
 ) = BoxWithConstraints(modifier) {
     val text = LocalDensity.current.fontScale
     // The stadium has no speech bubble under its header.
     val room = maxHeight - (30 + (if (stadium) 50 else 130) * text).dp
-    fun perSide(icon: Int) = (room / (icon + 2 + 40 * text).dp).toInt().coerceIn(1, 3)
-    val icon = if (all.size <= perSide(62) * 2) 62 else 48
+    fun perSide(icon: Int) = (room / (icon + 2 + 40 * text).dp).toInt().coerceIn(1, PER_SIDE)
+    val today = all.toSet()
+    val mine = own?.let { p -> Places(p.left.filter { it in today }, p.right.filter { it in today }) }
+    val rows = if (mine == null) (all.size + 1) / 2 else maxOf(mine.left.size, mine.right.size)
+    val icon = if (rows <= perSide(62)) 62 else 48
     val perSide = perSide(icon)
-    val spots = if (all.size <= perSide * 2) all else all.filter(isOpen).take(perSide * 2)
+    val spots = if (mine == null) places(fitting(all, perSide * 2, now, isOpen), null)
+    else Places(fitting(mine.left, perSide, now, isOpen), fitting(mine.right, perSide, now, isOpen))
+    val more = all.count { isOpen(it) && it !in spots.left && it !in spots.right }
+    val nowOpen = all.any { it.part == now && isOpen(it) }
     val time = rememberLoop(3200)
-    var hint by remember { mutableStateOf<CareTask?>(null) }
-    LaunchedEffect(hint) { if (hint != null) { delay(2000); hint = null } }
+    var opened by rememberSaveable { mutableStateOf<String?>(null) }
     Row(Modifier.fillMaxSize(), Arrangement.SpaceBetween) {
         for (side in 0..1) Column(
             Modifier.width(108.dp).fillMaxHeight(), Arrangement.spacedBy(10.dp, Alignment.Bottom), Alignment.CenterHorizontally,
         ) {
-            spots.filterIndexed { i, _ -> i % 2 != side }.forEachIndexed { i, task ->
+            (if (side == 0) spots.left else spots.right).forEachIndexed { i, task ->
                 val item = task.item
                 val open = isOpen(task)
                 val shown = animateFloatAsState(if (open) 1f else 0f, bouncy(), label = "task")
+                val focus = task.focus(now, nowOpen)
+                val front = animateFloatAsState(if (focus == Focus.LATER) 0f else 1f, tween(600), label = "focus")
                 val held = remember(item.id, task.slot) { Animatable(0f) }
                 LaunchedEffect(held, open) { held.snapTo(0f) } // an undone task comes back without its full ring
                 Column(
                     Modifier.graphicsLayer {
                         val s = shown.value
                         // Done tasks pop away; reading time only while shown lets finished ones rest.
-                        alpha = s.coerceIn(0f, 1f); scaleX = s; scaleY = s
+                        alpha = s.coerceIn(0f, 1f) * (0.65f + 0.35f * front.value)
+                        scaleX = s * (0.86f + 0.14f * front.value); scaleY = scaleX
                         if (s > 0f) translationY = 5.dp.toPx() * sin(time.value * TAU + i * 1.7f + side * 2.6f)
                     }
                         .then(
                             if (!open) Modifier.clearAndSetSemantics {}
                             // Below 0 are buttons that only open something, such as the camera.
                             else if (item.id < 0) Modifier.clickable(onClickLabel = if (item.care == Care.PHOTO) "Take photo" else "Open", role = Role.Button) { onDone(task) }
-                            else Modifier.holdToFinish(held, onHint = { hint = task }) { hint = null; onDone(task) }
+                            else Modifier.holdToFinish(held, onTap = { opened = task.key }) { onDone(task) }
                         ),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    CareIcon(item.care, Modifier.graphicsLayer { scaleX = 1 + 0.12f * held.value; scaleY = scaleX }.drawWithContent {
-                        drawContent()
-                        // Outside the icon, where a finger does not hide it.
-                        if (held.value > 0f) drawArc(
-                            Leaf, -90f, 360f * held.value, false, Offset(-5.dp.toPx(), -5.dp.toPx()), Size(size.width + 10.dp.toPx(), size.height + 10.dp.toPx()),
-                            style = Stroke(6.dp.toPx(), cap = StrokeCap.Round),
-                        )
-                    }.size(icon.dp))
+                    Box {
+                        CareIcon(item.care, Modifier.graphicsLayer { scaleX = 1 + 0.12f * held.value; scaleY = scaleX }.drawWithContent {
+                            if (focus == Focus.NOW) {
+                                val glow = size.width / 2 + (11 + 3 * sin(time.value * TAU)).dp.toPx()
+                                drawCircle(Brush.radialGradient(0.72f to Marigold, 1f to Marigold.copy(alpha = 0f), radius = glow), glow)
+                            }
+                            drawContent()
+                            // Outside the icon, where a finger does not hide it.
+                            if (held.value > 0f) drawArc(
+                                Leaf, -90f, 360f * held.value, false, Offset(-5.dp.toPx(), -5.dp.toPx()), Size(size.width + 10.dp.toPx(), size.height + 10.dp.toPx()),
+                                style = Stroke(6.dp.toPx(), cap = StrokeCap.Round),
+                            )
+                        }.size(icon.dp))
+                        PartBadge(task.part, Modifier.align(Alignment.TopEnd).size((icon * 0.36f).dp))
+                    }
                     Text(
                         listOfNotNull(
-                            if (hint == task) "Hold to finish" else item.name, task.turn, week(item)?.let { if (urgent(item)) "$it, due today" else it }, item.hint.ifEmpty { null },
+                            item.name, task.turn, week(item)?.let { if (urgent(item)) "$it, due today" else it },
                         ).joinToString("\n"),
                         Modifier.background(if (urgent(item)) Marigold else if (stadium) Color(0xD90B1238) else Color.White, RoundedCornerShape(10.dp)).padding(horizontal = 8.dp, vertical = 2.dp),
                         color = if (stadium && !urgent(item)) Color.White else Ink, style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center,
@@ -179,20 +203,75 @@ fun CareTasks(
             }
         }
     }
+    if (more > 0) Text(
+        "+$more more",
+        // Small and at the very edge, to clear the pot and the player; the touch area reaches above it.
+        Modifier.align(Alignment.BottomCenter).offset(y = 9.dp).clickable(onClickLabel = "Open today's list", role = Role.Button, onClick = onMore)
+            .padding(top = 24.dp).background(Ink, CircleShape).padding(horizontal = 12.dp, vertical = 3.dp),
+        Color.White, style = MaterialTheme.typography.labelMedium,
+    )
+    all.firstOrNull { it.key == opened && isOpen(it) }?.let { task ->
+        TaskSheet(task, onEdit = { opened = null; onEdit(task.item) }) { opened = null }
+    }
+}
+
+/** What to know about a task before doing it. Holding its button is still the way to finish it. */
+@Composable
+private fun TaskSheet(task: CareTask, onEdit: () -> Unit, onClose: () -> Unit) = Sheet(onClose) {
+    val item = task.item
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp), Arrangement.spacedBy(16.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box {
+                CareIcon(item.care, Modifier.size(72.dp))
+                PartBadge(task.part, Modifier.align(Alignment.TopEnd).size(26.dp).clearAndSetSemantics {})
+            }
+            Column {
+                Text(listOfNotNull(item.name, task.turn).joinToString(", "), style = MaterialTheme.typography.headlineSmall)
+                Text(
+                    task.part.label + (item.timeList().getOrNull(task.slot)?.let { ", reminder at ${timeText(it)}" } ?: ", no reminder"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (item.hint.isEmpty()) Text("No instructions yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        else Text(item.hint, style = MaterialTheme.typography.titleLarge)
+        Text(
+            "To finish it, hold its button on the home page for 1 second.",
+            Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.shapes.medium).padding(16.dp),
+            MaterialTheme.colorScheme.onSecondaryContainer,
+        )
+        TextButton(onEdit, Modifier.align(Alignment.CenterHorizontally)) { Text(if (item.hint.isEmpty()) "Add instructions" else "Edit task") }
+    }
+}
+
+/** A sun, a low sun or a moon. Any time has no badge. */
+@Composable
+fun PartBadge(part: Part, modifier: Modifier = Modifier) {
+    val (icon, color) = when (part) {
+        Part.MORNING -> R.drawable.ic_morning to Color(0xFFC96A00)
+        Part.AFTERNOON -> R.drawable.ic_afternoon to Color(0xFFD1492E)
+        Part.EVENING -> R.drawable.ic_evening to Color(0xFF4450BE)
+        Part.ANY -> return
+    }
+    Icon(painterResource(icon), part.label, modifier.background(Color.White, CircleShape).padding(1.5.dp).background(color, CircleShape).padding(3.dp), Color.White)
 }
 
 private const val HOLD = 1000L
 
 /**
- * Holding fills [held] and then calls [onDone], so a stray touch marks nothing. Letting go early calls [onHint].
+ * Holding fills [held] and then calls [onDone], so a stray touch marks nothing. Letting go early calls [onTap].
  * It takes [HOLD], or the touch and hold delay from the Android settings if that is longer. A screen reader finishes with its normal double tap.
  */
 @Composable
-private fun Modifier.holdToFinish(held: Animatable<Float, AnimationVector1D>, onHint: () -> Unit, onDone: () -> Unit): Modifier {
+private fun Modifier.holdToFinish(held: Animatable<Float, AnimationVector1D>, onTap: () -> Unit, onDone: () -> Unit): Modifier {
     val scope = rememberCoroutineScope()
     val done by rememberUpdatedState(onDone)
-    val hint by rememberUpdatedState(onHint)
-    return semantics { role = Role.Button; onClick("Mark done") { done(); true } }.pointerInput(held) {
+    val tap by rememberUpdatedState(onTap)
+    return semantics {
+        role = Role.Button
+        onClick("Mark done") { done(); true }
+        customActions = listOf(CustomAccessibilityAction("Show instructions") { tap(); true })
+    }.pointerInput(held) {
         detectTapGestures(
             onPress = {
                 val time = maxOf(HOLD, viewConfiguration.longPressTimeoutMillis)
@@ -212,7 +291,7 @@ private fun Modifier.holdToFinish(held: Animatable<Float, AnimationVector1D>, on
                         scope.launch { held.animateTo(0f, tween(160)) }
                     }
                 }
-                if (released && !full) hint()
+                if (released && !full) tap()
             },
         )
     }
@@ -416,6 +495,14 @@ fun RepeatChips(every: Int, onPick: (Int) -> Unit) = Column {
 
 private enum class Often(val label: String) { DAILY("Every day"), WEEKDAYS("Set weekdays"), WEEKLY("Times a week"), INTERVAL("Every few days") }
 
+private fun badgeIcon(part: Part): (@Composable () -> Unit)? =
+    if (part == Part.ANY) null else { { PartBadge(part, Modifier.size(24.dp).clearAndSetSemantics {}) } }
+
+@Composable
+private fun PartChips(chosen: Part, onChoose: (Part) -> Unit) = FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Part.entries.forEach { FilterChip(chosen == it, { onChoose(it) }, { Text(it.label) }, leadingIcon = badgeIcon(it)) }
+}
+
 /** Everything about one care task: what, which days, which times. */
 @Composable
 fun CareSheet(item: Item, started: Long?, taken: (String) -> Boolean, onSave: (Item) -> Unit, onRemove: () -> Unit, onClose: () -> Unit) {
@@ -430,6 +517,9 @@ fun CareSheet(item: Item, started: Long?, taken: (String) -> Boolean, onSave: (I
     var every by rememberSaveable(item.id) { mutableIntStateOf(item.repeatEvery) }
     var goal by rememberSaveable(item.id) { mutableIntStateOf(item.weekly.coerceAtLeast(1)) }
     var addingTime by rememberSaveable { mutableStateOf(false) }
+    var part by rememberSaveable(item.id) { mutableStateOf(item.part) }
+    var parts by rememberSaveable(item.id) { mutableStateOf(item.timeList().mapIndexed { slot, t -> t to item.partOf(slot) }.toMap()) }
+    fun partFor(t: Int) = parts[t] ?: partAt(t)
     val today = rememberToday()
     var endsOn by rememberSaveable(item.id) { mutableStateOf(item.endsOn) }
     var gap by rememberSaveable(item.id) { mutableIntStateOf(item.every.takeIf { it != 0 } ?: 2) }
@@ -507,8 +597,8 @@ fun CareSheet(item: Item, started: Long?, taken: (String) -> Boolean, onSave: (I
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 times.forEach { t ->
                     InputChip(
-                        false, { times = times - t }, { Text(timeText(t)) },
-                        Modifier.semantics { contentDescription = "Remove ${timeText(t)}" }, trailingIcon = { Text("×") },
+                        false, { times = times - t; parts = parts - t }, { Text(timeText(t)) },
+                        Modifier.semantics { contentDescription = "Remove ${timeText(t)}" }, leadingIcon = badgeIcon(partFor(t)), trailingIcon = { Text("×") },
                     )
                 }
                 if (times.size < if (often == Often.WEEKLY) 1 else MAX_TIMES) FilterChip(false, { addingTime = true }, { Text("+ Add time") })
@@ -519,6 +609,18 @@ fun CareSheet(item: Item, started: Long?, taken: (String) -> Boolean, onSave: (I
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             if (times.isNotEmpty()) RepeatChips(every) { every = it }
+            if (!workout) {
+                Text("When", style = MaterialTheme.typography.titleLarge)
+                if (times.isEmpty()) PartChips(part) { part = it }
+                times.forEach { t ->
+                    if (times.size > 1) Text("${timeText(t)} dose", style = MaterialTheme.typography.titleMedium)
+                    PartChips(partFor(t)) { parts = parts + (t to it) }
+                }
+                Text(
+                    "It stands out on the home page at that time." + if (times.isEmpty()) "" else " Reminders keep the times above.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             if (!workout) {
                 Text("How long", style = MaterialTheme.typography.titleLarge)
                 val courses = listOf(1L to "1 month", 3L to "3 months").map { (months, label) -> courseEnd(started, today, months) to label }
@@ -549,7 +651,8 @@ fun CareSheet(item: Item, started: Long?, taken: (String) -> Boolean, onSave: (I
                             days = if (often == Often.WEEKDAYS) days else EVERY_DAY, weekly = if (often == Often.WEEKLY) goal else 0,
                             repeatEvery = every, endsOn = endsOn,
                             every = if (often == Often.INTERVAL) gap else 0, anchor = if (often == Often.INTERVAL) anchor else 0,
-                            stock = stock.toIntOrNull(),
+                            stock = stock.toIntOrNull(), part = part,
+                            parts = if (times.all { partFor(it) == partAt(it) }) "" else times.joinToString(",") { t -> partFor(t).let { if (it == partAt(t)) "" else it.name } },
                         )
                     )
                     close()

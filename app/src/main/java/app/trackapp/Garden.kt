@@ -168,8 +168,11 @@ private fun JourneyPage(
     val dueToday = remember(dueBy) { mustToday + dueBy[Due.OPTIONAL].orEmpty() }
     // A photo stays optional: one button after the care tasks, gone once the day has any photo. It never counts as due.
     val tasks = remember(dueToday, angles) {
-        careTasks(dueToday) + angles.take(1).map { CareTask(Item(PHOTOS, tracker.id, "Photo", ItemKind.CHECK, care = Care.PHOTO), 0) }
+        homeTasks(journey, dueToday)
     }
+    val own = remember(journey, today) { if (tracker.ownOrder) places(homeTasks(journey, journey.homeCare(today)), tracker.layout) else null }
+    val now = nowPart(minute)
+    val nowTasks = nowLine(tasks, now) { it.isOpen(doneMasks) }
     val careDays = remember(journey, today) { careDays(journey.items, journey.entries, today) }
     val streak = remember(careDays) { careStreak(careDays) }
     if (visible()) CourseNotice(journey.items, today)
@@ -302,11 +305,12 @@ private fun JourneyPage(
             if (!football) FriendsLayer(streak.best, visible, Modifier.fillMaxSize())
             if (!football) show?.let { CareScene(it, { showing.value }, Modifier.fillMaxSize()) }
             CareTasks(
-                tasks,
+                tasks, own, now,
                 isOpen = { if (it.item.id == PHOTOS) doneToday.isEmpty() else it.isOpen(doneMasks) },
                 onDone = { task -> if (task.item.id == PHOTOS) nextUp?.let { onCamera(tracker.id, it.id) } else complete(task) },
                 week = { if (it.weekly == 0) null else "${weekCount(today, journey.entries.tickedDays(it.id))} of ${it.weekly}" },
                 urgent = { it.weekly > 0 && it in mustToday },
+                onEdit = { onOpen("edit/${tracker.id}?item=${it.id}") }, onMore = { onOpen("log/${tracker.id}") },
                 Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 12.dp), stadium = football,
             )
             val titleColor = if (football) Color.White else sky.text
@@ -318,13 +322,13 @@ private fun JourneyPage(
                             Icon(painterResource(R.drawable.ic_edit), "Edit journey", Modifier.size(20.dp), tint = titleColor)
                         }
                     }
-                    if (journey.items.any { it.active && it.kind == ItemKind.CHECK }) StreakPill(streak.current, "Care streak, ${streak.current} days", crest = football) { streakOpen = true }
+                    if (journey.items.any { it.active && it.kind == ItemKind.CHECK }) StreakPill(streak.current, "Care streak, ${streak.current} days", stadium = football) { streakOpen = true }
                 }
                 if (!football) {
                     Text(journeyLabel(tracker.startDay, today), color = sky.text, style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(12.dp))
                     Bubble(
-                        show?.line ?: late ?: news ?: visitLine(journey.visits, today, ::timeText) ?: potLine(
+                        show?.line ?: late ?: news ?: visitLine(journey.visits, today, ::timeText) ?: nowTasks ?: potLine(
                             tracker.kind, elapsed, doneToday.size, angles.size, today in days,
                             backupDue = photos.size >= 10 && remember(journey) { Backup.isDue(context) },
                         ),
@@ -336,7 +340,7 @@ private fun JourneyPage(
         if (football) {
             val season = seasons.last()
             Scoreboard(
-                show?.line ?: late ?: news ?: visitLine(journey.visits, today, ::timeText) ?: matchLine(
+                show?.line ?: late ?: news ?: visitLine(journey.visits, today, ::timeText) ?: nowTasks ?: matchLine(
                     openDoses(mustToday, doneMasks), angles.size - doneToday.size, today in days, today in wins,
                     backupDue = photos.size >= 10 && remember(journey) { Backup.isDue(context) },
                 ),

@@ -15,8 +15,8 @@ android {
         applicationId = "app.trackapp"
         minSdk = 29
         targetSdk = 37
-        versionCode = 44
-        versionName = "2.11"
+        versionCode = 46
+        versionName = "2.13"
     }
     buildTypes {
         release {

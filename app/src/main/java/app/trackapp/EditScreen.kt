@@ -54,8 +54,9 @@ import kotlinx.coroutines.launch
 /** An angle or log item, reduced to what the editor needs. */
 private class Named(val id: Long, val name: String, val active: Boolean, val note: String = "")
 
+/** [openItem] is the care task to open at once, or 0. */
 @Composable
-fun EditScreen(trackerId: Long, onBack: () -> Unit, onBackup: () -> Unit) {
+fun EditScreen(trackerId: Long, onBack: () -> Unit, onBackup: () -> Unit, onArrange: () -> Unit, openItem: Long) {
     val context = LocalContext.current
     val app = context.app
     val dao = app.dao
@@ -64,7 +65,7 @@ fun EditScreen(trackerId: Long, onBack: () -> Unit, onBackup: () -> Unit) {
     var pickingDate by rememberSaveable { mutableStateOf(false) }
     var pickingTime by rememberSaveable { mutableStateOf(false) }
     var deleting by rememberSaveable { mutableStateOf(false) }
-    var editingItem by rememberSaveable { mutableStateOf<Long?>(null) }
+    var editingItem by rememberSaveable { mutableStateOf<Long?>(openItem.takeIf { it > 0 }) }
     fun save(block: suspend () -> Unit) { app.scope.launch { block() } }
     fun today() = LocalDate.now().toEpochDay()
 
@@ -147,6 +148,7 @@ fun EditScreen(trackerId: Long, onBack: () -> Unit, onBackup: () -> Unit) {
                 restore = { save { dao.restoreItem(it, today()); dao.item(it)?.let { item -> Reminders.scheduleItem(app, item, before = null) } } },
                 onEdit = { editingItem = it },
             )
+            OutlinedButton(onArrange) { Text("Arrange home page") }
             if (finished.isNotEmpty()) {
                 Text("Finished, history kept. Tap to start again.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

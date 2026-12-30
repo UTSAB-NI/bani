@@ -5,7 +5,7 @@ import kotlin.math.min
 /** How a plant journey looks. Both looks read the same days, so switching never changes progress. */
 enum class Theme(val label: String) { GARDEN("Garden"), FOOTBALL("Football") }
 
-const val SEASON_DAYS = 365
+const val SEASON_DAYS = 182
 
 /**
  * One competition, in the order Barcelona plays them. Its [rounds] follow each other and end on season day
@@ -13,14 +13,14 @@ const val SEASON_DAYS = 365
  */
 enum class Cup(val label: String, val last: Int, val length: Int, val wins: Int, val rounds: Int = 1) {
     GAMPER("Joan Gamper", 14, 14, 10),
-    SUPER_CUP("UEFA Super Cup", 30, 16, 12),
-    SUPERCOPA("Supercopa", 160, 14, 11),
-    COPA("Copa del Rey", 255, 19, 14, 5),
-    LIGA("La Liga", 290, 290, 232),
-    CHAMPIONS("Champions League", 305, 25, 19, 5),
-    CLUB_WORLD("Club World Cup", 350, 30, 24),
-    WORLD("World Cup", 350, 30, 24),
-    BALLON("Ballon d'Or", 365, 365, 300);
+    SUPER_CUP("UEFA Super Cup", 28, 14, 11),
+    SUPERCOPA("Supercopa", 80, 14, 11),
+    COPA("Copa del Rey", 127, 9, 7, 5),
+    LIGA("La Liga", 145, 145, 116),
+    CHAMPIONS("Champions League", 152, 12, 9, 5),
+    CLUB_WORLD("Club World Cup", 175, 21, 17),
+    WORLD("World Cup", 175, 21, 17),
+    BALLON("Ballon d'Or", 182, 182, 150);
 
     val firstDay get() = last - length * rounds + 1
     val rule get() = if (rounds > 1) "$rounds rounds of $length days, $wins wins in each" else "$wins wins in $length days"

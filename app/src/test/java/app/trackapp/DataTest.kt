@@ -167,10 +167,64 @@ class DataTest {
         val any = care().copy(id = 3)
         val wash = care("600,700").copy(id = 4, weekly = 2)
         val all = careTasks(listOf(twice, pill, any, wash))
-        assertEquals(listOf(3L to 0, 4L to 0, 1L to 0, 2L to 0, 1L to 1), all.map { it.item.id to it.slot })
+        assertEquals(listOf(1L to 0, 2L to 0, 4L to 0, 1L to 1, 3L to 0), all.map { it.item.id to it.slot })
         // A tick closes only its own dose.
-        assertEquals(listOf(3L to 0, 4L to 0, 2L to 0, 1L to 1), all.filter { it.isOpen(mapOf(1L to 1)) }.map { it.item.id to it.slot })
+        assertEquals(listOf(2L to 0, 4L to 0, 1L to 1, 3L to 0), all.filter { it.isOpen(mapOf(1L to 1)) }.map { it.item.id to it.slot })
         assertEquals("2 left to win today's match.", matchLine(2, 1, false, false, false))
+    }
+
+    @Test fun aChosenPartOfTheDayWinsOverTheReminderTime() {
+        val twice = care("480,1260") // 8:00 and 21:00
+        assertEquals(listOf(Part.MORNING, Part.EVENING), (0..1).map { twice.partOf(it) })
+        assertEquals(listOf(Part.MORNING, Part.ANY), (0..1).map { twice.copy(parts = ",ANY").partOf(it) })
+        assertEquals(listOf(Part.AFTERNOON, Part.EVENING), (0..1).map { twice.copy(parts = "AFTERNOON,").partOf(it) })
+        assertEquals(Part.EVENING, care().copy(part = Part.EVENING, parts = "MORNING").partOf(0)) // no time: only [Item.part] counts
+    }
+
+    @Test fun homeButtonsStandWhereTheUserPutThem() {
+        fun keys(p: Places) = p.layoutText()
+        val twice = care("480,1260").copy(id = 1)
+        val tasks = careTasks(listOf(twice) + (2L..4L).map { care().copy(id = it) }) // 1:0, 1:1, 2:0, 3:0, 4:0
+        assertEquals("1:0,1:1,2:0|3:0,4:0", keys(places(tasks, null)))
+        val many = careTasks((1L..8L).map { care().copy(id = it) })
+        assertEquals("1:0,2:0,3:0,7:0|4:0,5:0,6:0,8:0", keys(places(many, null))) // what fits first comes first
+        assertEquals("1:0|", keys(places(tasks.take(1), null)))
+        assertEquals("|", keys(places(emptyList(), null)))
+        // Both doses on their own side; an unknown task is skipped and new ones go to the shorter side.
+        assertEquals("1:1,3:0,4:0|1:0,2:0", keys(places(tasks, "1:1|1:0,9:0,2:0")))
+        val own = places(tasks, "1:1,3:0|1:0,2:0,4:0")
+        assertEquals("1:1|1:0,3:0,2:0,4:0", keys(own.moved(tasks.first { it.key == "3:0" }, toRight = true, to = 1)))
+        assertEquals("3:0,1:1|1:0,2:0,4:0", keys(own.moved(tasks.first { it.key == "3:0" }, toRight = false, to = 0)))
+        assertEquals(own, places(tasks, keys(own)))
+    }
+
+    @Test fun whenRoomIsShortWhatIsDueNowComesFirst() {
+        val tasks = careTasks((1L..4L).map { care().copy(id = it) } + care().copy(id = 5, part = Part.EVENING)).sortedBy { it.item.id }
+        fun ids(room: Int, now: Part?, done: Set<Long> = emptySet()) = fitting(tasks, room, now) { it.item.id !in done }.map { it.item.id }
+        assertEquals(listOf(1L, 2L, 5L), ids(3, Part.EVENING))
+        assertEquals(listOf(1L, 2L, 3L), ids(3, Part.MORNING))
+        assertEquals(listOf(2L, 3L, 4L), ids(3, Part.MORNING, done = setOf(1L)))
+        assertEquals(5, ids(5, null, done = setOf(1L)).size) // with room for all, a finished one keeps its spot
+    }
+
+    @Test fun homeHighlightsWhatIsDueInThisPartOfTheDay() {
+        val twice = care("480,1260").copy(id = 1) // 8:00 and 21:00
+        val noon = care().copy(id = 2, part = Part.AFTERNOON)
+        val any = care().copy(id = 3)
+        val tasks = careTasks(listOf(any, noon, twice))
+        assertEquals(listOf(Part.MORNING, Part.AFTERNOON, Part.EVENING, Part.ANY), tasks.map { it.part })
+        fun at(hour: Int, masks: Map<Long, Int> = emptyMap()): List<Focus> {
+            val now = nowPart(hour * 60)
+            return tasks.map { it.focus(now, tasks.any { t -> t.part == now && t.isOpen(masks) }) }
+        }
+        val n = Focus.NOW; val o = Focus.NORMAL; val l = Focus.LATER
+        assertEquals(listOf(n, l, l, l), at(8))
+        assertEquals(listOf(n, l, l, o), at(8, mapOf(1L to 1))) // the morning is done, so any time comes forward
+        assertEquals(listOf(o, n, l, l), at(12)) // a missed morning dose stays, without the glow
+        assertEquals(listOf(o, o, n, l), at(17))
+        assertEquals(listOf(l, l, l, o), at(1)) // after midnight nothing asks for the morning dose yet
+        assertEquals("Morning: 1 to do.", nowLine(tasks, nowPart(480)) { true })
+        assertNull(nowLine(tasks, null) { true })
     }
 
     @Test fun completeNeedsEveryDose() {
@@ -538,20 +592,20 @@ class DataTest {
         // Four misses still leave ten chances; the fifth ends it.
         assertEquals(CupState.OPEN, run(Cup.GAMPER, emptySet(), 5).state)
         assertEquals(CupState.LOST, run(Cup.GAMPER, emptySet(), 6).state)
-        assertEquals(CupState.AHEAD, run(Cup.SUPERCOPA, emptySet(), 146).state)
+        assertEquals(CupState.AHEAD, run(Cup.SUPERCOPA, emptySet(), 66).state)
     }
 
     @Test fun knockoutCupNeedsEveryRound() {
-        val all = (161L..255L).toSet()
-        assertEquals(CupState.WON, run(Cup.COPA, all, 255).state)
-        assertEquals(1, run(Cup.COPA, all, 185).round)
-        // Six misses in the second round put the player out, whatever follows.
-        assertEquals(CupState.LOST, run(Cup.COPA, all - (180L..185L).toSet(), 255).state)
+        val all = (83L..127L).toSet()
+        assertEquals(CupState.WON, run(Cup.COPA, all, 127).state)
+        assertEquals(1, run(Cup.COPA, all, 95).round)
+        // Three misses in the second round put the player out, whatever follows.
+        assertEquals(CupState.LOST, run(Cup.COPA, all - (92L..94L).toSet(), 127).state)
     }
 
     @Test fun superCupNeedsLastSeasonsChampionsLeague() {
         val wins = (1L..800L).toSet()
-        val seasons = seasons(1, wins, 400)
+        val seasons = seasons(1, wins, 217)
         assertEquals(listOf(1, 2), seasons.map { it.number })
         assertEquals(CupState.CLOSED, seasons[0].runs.first { it.cup == Cup.SUPER_CUP }.state)
         assertEquals(CupState.WON, seasons[1].runs.first { it.cup == Cup.SUPER_CUP }.state)

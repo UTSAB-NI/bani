@@ -82,10 +82,6 @@ import kotlin.math.sin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-// Weekly jobs that float in the gym like care tasks. Negative ids never meet a real item.
-private const val WEIGH_IN = -1L
-const val PHOTOS = -2L
-
 /** Home page of an exercise journey: a character that gets fitter with every workout. */
 @Composable
 fun GymPage(journey: Journey, visible: () -> Boolean, onCamera: (Long, Long) -> Unit, onOpen: (String) -> Unit) {
@@ -146,11 +142,10 @@ fun GymPage(journey: Journey, visible: () -> Boolean, onCamera: (Long, Long) -> 
     val habits = remember(journey, today) {
         journey.items.filter { it.active && it.kind == ItemKind.CHECK && it.id != workout.id && it.due(today, journey.entries.tickedDays(it.id)) != Due.NO }
     }
-    val jobs = listOfNotNull(
-        weight?.let { Item(WEIGH_IN, tracker.id, "Weigh-in", ItemKind.CHECK, care = Care.WEIGHT) },
-        if (journey.angles.any { it.active }) Item(PHOTOS, tracker.id, "Photo", ItemKind.CHECK, care = Care.PHOTO) else null,
-    )
-    val tasks = remember(jobs, habits) { careTasks(jobs + habits) }
+    val tasks = remember(journey, habits) { homeTasks(journey, habits) }
+    val own = remember(journey, today) { if (tracker.ownOrder) places(homeTasks(journey, journey.homeCare(today)), tracker.layout) else null }
+    val minute = rememberMinute()
+    val part = nowPart(minute)
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer)) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -160,7 +155,7 @@ fun GymPage(journey: Journey, visible: () -> Boolean, onCamera: (Long, Long) -> 
             )
             show?.let { CareScene(it, { showing.value }, Modifier.fillMaxSize()) }
             CareTasks(
-                tasks,
+                tasks, own, part,
                 isOpen = {
                     when (it.item.id) {
                         WEIGH_IN -> weights.none { w -> w.day >= weekStart(today) }
@@ -178,6 +173,7 @@ fun GymPage(journey: Journey, visible: () -> Boolean, onCamera: (Long, Long) -> 
                 },
                 week = { if (it.id < 0) "this week" else if (it.weekly == 0) null else "${weekCount(today, journey.entries.tickedDays(it.id))} of ${it.weekly}" },
                 urgent = { it.id > 0 && it.weekly > 0 && it.due(today, journey.entries.tickedDays(it.id)) == Due.YES },
+                onEdit = { onOpen("edit/${tracker.id}?item=${it.id}") }, onMore = { onOpen("log/${tracker.id}") },
                 Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 12.dp),
             )
             Column(Modifier.statusBarsPadding().padding(horizontal = 24.dp, vertical = 12.dp)) {
@@ -200,9 +196,9 @@ fun GymPage(journey: Journey, visible: () -> Boolean, onCamera: (Long, Long) -> 
                 )
                 Spacer(Modifier.height(12.dp))
                 val now = show
-                val late = lateLine(journey.items, journey.entries, today, rememberMinute())
+                val late = lateLine(journey.items, journey.entries, today, minute)
                 Bubble(
-                    now?.line ?: late ?: visitLine(journey.visits, today, ::timeText) ?: gymLine(
+                    now?.line ?: late ?: visitLine(journey.visits, today, ::timeText) ?: nowLine(tasks, part) { it.isOpen(masks) } ?: gymLine(
                         today - tracker.startDay, log.size, weekDone, goal, doneToday, (7 - (today - weekStart(today))).toInt(),
                         backupDue = journey.photos.size >= 10 && remember(journey) { Backup.isDue(context) },
                     ),
